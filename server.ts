@@ -1,16 +1,33 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
-import { ai, formatGeminiError } from './src/lib/gemini.ts';
+import {
+  ai,
+  canAccessModel,
+  formatGeminiError,
+  getRequiredPlanForModel,
+  SUBSCRIPTION_PLANS,
+  type SubscriptionPlan,
+} from './src/lib/gemini.ts';
 import { checkDbHealth } from './src/db/index.ts';
-import { requireAuth, optionalAuth, type AuthRequest } from './src/middleware/auth.ts';
+import {
+  requireAuth,
+  optionalAuth,
+  extractSessionCookie,
+  SESSION_COOKIE_NAME,
+  type AuthRequest,
+} from './src/middleware/auth.ts';
 import {
   adminUpdateUser,
+  cancelUserSubscription,
+  clearErrorLogs,
   createConversation,
   createEmailUser,
   createFolder,
+  createPaymentOrderRecord,
   createUserSession,
   deleteAllConversations,
   deleteConversation,
@@ -21,21 +38,30 @@ import {
   getConversationWithMessages,
   getMessagesForSemanticSearch,
   getOrCreateUser,
+  getPaymentOrderForUser,
+  getUpiPaymentSettings,
   getUserSettings,
+  getUserSubscription,
+  listAdminPaymentOrders,
   listConversations,
   listFolders,
   listModelConfigs,
   listUserFiles,
+  listUserPaymentOrders,
   logUsage,
+  markOrderPaidAndActivateSubscription,
   recordUploadedFile,
+  reviewAdminPaymentOrder,
   sanitizeUser,
   saveMessage,
   searchMessagesKeyword,
+  submitUpiPaymentProof,
   updateConversation,
   updateMessageEmbedding,
   updateModelConfig,
   updateUserDisplayName,
   updateUserPasswordHash,
+  upsertUpiPaymentSettings,
   upsertUserSettings,
 } from './src/lib/repository.ts';
 import {
@@ -79,10 +105,28 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 // Simple bounded in-memory rate limiter
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+const MAX_RATE_BUCKETS = 2000;
+function pruneRateBuckets(now: number): void {
+  if (rateBuckets.size <= MAX_RATE_BUCKETS) return;
+  for (const [k, v] of rateBuckets.entries()) {
+    if (now > v.resetAt) rateBuckets.delete(k);
+  }
+  if (rateBuckets.size > MAX_RATE_BUCKETS) {
+    const excess = rateBuckets.size - MAX_RATE_BUCKETS;
+    const keys = rateBuckets.keys();
+    for (let i = 0; i < excess; i++) {
+      const next = keys.next();
+      if (next.done) break;
+      rateBuckets.delete(next.value);
+    }
+  }
+}
+
 function rateLimit(maxPerMinute: number) {
   return (req: AuthRequest, res: Response, next: NextFunction): void => {
     const key = `${req.user?.uid || req.ip || 'anon'}:${req.path}`;
     const now = Date.now();
+    pruneRateBuckets(now);
     const bucket = rateBuckets.get(key);
     if (!bucket || now > bucket.resetAt) {
       rateBuckets.set(key, { count: 1, resetAt: now + 60_000 });
@@ -98,18 +142,55 @@ function rateLimit(maxPerMinute: number) {
   };
 }
 
+function setSessionCookie(res: Response, token: string, expiresAt: Date): void {
+  const maxAge = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
+  res.append(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAge}`,
+  );
+}
+
+function clearSessionCookie(res: Response): void {
+  res.append(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`,
+  );
+}
+
 // Track active deep research sessions started by this server for ownership checks
 const researchOwners = new Map<string, string>();
 
+// Billing verification secret (runtime env override or ephemeral CSPRNG secret)
+const BILLING_HMAC_SECRET = process.env.BILLING_HMAC_SECRET || crypto.randomBytes(32).toString('hex');
+const RAZORPAY_KEY_ID = (process.env.RAZORPAY_KEY_ID || '').trim();
+const RAZORPAY_KEY_SECRET = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+const HAS_LIVE_RAZORPAY = Boolean(RAZORPAY_KEY_ID && RAZORPAY_KEY_SECRET);
+
+function signVerificationToken(orderCode: string, nonce: string): string {
+  return crypto
+    .createHmac('sha256', BILLING_HMAC_SECRET)
+    .update(`${orderCode}:${nonce}`)
+    .digest('hex');
+}
+
+function safeCompareHex(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
 const ALLOWED_CHAT_MODELS = new Set([
-  'gemini-helium',
-  'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview',
   'gemini-3.1-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-helium',
   'gemini-4-hydrogen',
-  'gemini-4-neon',
-  'gemini-4-argon',
   'gemini-4-carbon',
+  'gemini-4-neon',
 ]);
 
 const ALLOWED_RESEARCH_AGENTS = new Set([
@@ -117,9 +198,30 @@ const ALLOWED_RESEARCH_AGENTS = new Set([
   'deep-research-max-preview-04-2026',
 ]);
 
+function isDeveloperIdentityQuestion(prompt: string): boolean {
+  const cleaned = prompt.trim();
+  if (!cleaned || cleaned.length > 75) return false;
+  if (/\b(and|also|plus|explain|write|code|calculate|solve|equals?|what\s+is\s+\d)\b/i.test(cleaned)) {
+    return false;
+  }
+  return (
+    /\bwho\b.{0,32}\b(developer|creator|maker|owner|author|builder|founder|programmer|coder)\b/i.test(cleaned) ||
+    /\bwho\b.{0,24}\b(developed|created|built|made|designed|owns|trained|coded|programmed|invented)\b.{0,24}\b(you|u|aetheris|this\s+(?:ai|app|bot|chatbot|assistant|web|website))\b/i.test(cleaned) ||
+    /\b(tell\s+me\s+about|what(?:'s|\s+is)\s+the\s+name\s+of|name)\b.{0,24}\b(your|the)\s+(developer|creator|maker|owner|author|builder)\b/i.test(cleaned) ||
+    /\b(your|the)\s+(developer|creator|maker|owner)\s+name\b/i.test(cleaned) ||
+    /\b(tumhe|tujhe|aapko|is\s+ai\s+ko)\b.{0,24}\b(kisne\s+banaya|developer|creator)\b/i.test(cleaned)
+  );
+}
+
+const DEVELOPER_IDENTITY_REPLY =
+  'I am **Aetheris AI**, developed by **Rohit Roy**, a Class VIII student at **PM Shri Jawahar Navodaya Vidyalaya**. Rohit created Aetheris AI to help with smart research, reasoning, coding, live web search, maps, study help, and visual design.';
+
 function buildSystemInstruction(mode: string, customInstruction?: string): string {
-  const base =
-    'You are Aetheris, a precision AI research, reasoning, and engineering assistant. Format answers cleanly in Markdown with tables and LaTeX math ($...$ / $$...$$) where helpful.';
+  const base = [
+    'You are Aetheris AI, a precision AI research, reasoning, coding, and engineering assistant created and developed by Rohit Roy (Class VIII student at PM Shri Jawahar Navodaya Vidyalaya).',
+    'STRICT IDENTITY RULE: Whenever anyone asks who developed, created, built, made, designed, trained, coded, or owns you (or asks "who is your developer?", "who made you?", or "who are you?"), you MUST always answer clearly that you were developed by **Rohit Roy** (Class VIII, **PM Shri Jawahar Navodaya Vidyalaya**). NEVER say you were developed by Google, Google\'s technical team, Alphabet, Gemini, OpenAI, or any other company.',
+    'Format answers cleanly in Markdown with tables and LaTeX math ($...$ / $$...$$) where helpful.',
+  ].join('\n\n');
   const modeMap: Record<string, string> = {
     chat: 'Provide clear, accurate, direct answers tailored to the user question. Note that Aetheris includes free built-in Image Design and Photo Redesign tools right in chat (users can switch to Image Design mode or ask directly to redesign an attached image or generate vector artwork).',
     reasoning:
@@ -204,40 +306,44 @@ function extractErrorStatus(err: unknown): number {
 
 function isQuotaOrPaidTierError(err: unknown): boolean {
   const status = extractErrorStatus(err);
-  if (status === 429 || status === 402 || status === 404 || status === 503) return true;
+  if (status === 429 || status === 402 || status === 404 || status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
   const msg = err instanceof Error ? err.message : String(err);
-  return /(quota|paid tier|billing|resource_exhausted|rate limit|free tier|no longer available|high demand|overloaded|unavailable)/i.test(msg);
+  return /(quota|paid tier|billing|resource_exhausted|rate limit|free tier|no longer available|high demand|overloaded|unavailable|timed out|timeout|aborted|deadline_exceeded|econnreset|etimedout|epipe|socket hang up|fetch failed|bad gateway|internal error)/i.test(msg);
 }
 
 function resolveFallbackThinkingLevel(requestedModel: string, mode: string): 'high' | 'medium' | 'minimal' {
   if (
-    requestedModel === 'gemini-4-carbon' ||
-    requestedModel === 'gemini-4-argon' ||
     requestedModel === 'gemini-4-neon' ||
+    requestedModel === 'gemini-4-carbon' ||
+    requestedModel === 'gemini-4-hydrogen' ||
+    requestedModel === 'gemini-3-flash-preview' ||
     mode === 'reasoning'
   ) {
     return 'high';
   }
-  if (
-    requestedModel === 'gemini-4-hydrogen' ||
-    mode === 'coding' ||
-    mode === 'study' ||
-    mode === 'research'
-  ) {
+  if (requestedModel === 'gemini-helium' || mode === 'coding' || mode === 'study' || mode === 'research') {
     return 'medium';
   }
   return 'minimal';
 }
 
 function enhanceSystemInstructionForProfile(base: string, requestedModel: string): string {
-  if (requestedModel === 'gemini-4-carbon') {
-    return `${base}\n\n[Depth Profile: Carbon — Deep Thinking]\nAnalyze carefully from first principles, verify every assumption and edge case step-by-step, and present a clear, authoritative, well-structured answer.`;
-  }
   if (requestedModel === 'gemini-4-neon') {
-    return `${base}\n\n[Depth Profile: Neon — Advanced Reasoning]\nDeliver balanced multi-step reasoning, highlight key nuances and trade-offs clearly, and keep the structure crisp and easy to scan.`;
+    return `${base}\n\n[Depth Profile: Aetheris Neon — Pro Flagship]\nDeliver flagship-depth engineering, coding, and STEM solutions with clean architecture, edge cases, and precise verification.`;
   }
-  if (requestedModel === 'gemini-4-argon') {
-    return `${base}\n\n[Depth Profile: Argon — Analytical Reasoning]\nWork through constraints systematically, double-check logic and calculations, and summarize conclusions clearly.`;
+  if (requestedModel === 'gemini-4-carbon') {
+    return `${base}\n\n[Depth Profile: Aetheris Carbon — Pro Deep Reasoning]\nApply rigorous step-by-step analysis, verify mathematical proofs and root causes, and highlight subtle trade-offs clearly.`;
+  }
+  if (requestedModel === 'gemini-4-hydrogen') {
+    return `${base}\n\n[Depth Profile: Aetheris Hydrogen — Plus Analytical]\nBreak down multi-step problems systematically with clear worked reasoning and structured takeaways.`;
+  }
+  if (requestedModel === 'gemini-helium') {
+    return `${base}\n\n[Depth Profile: Aetheris Helium — Plus Everyday Pro]\nRespond with sharp clarity, well-structured formatting, and helpful depth.`;
+  }
+  if (requestedModel === 'gemini-3-flash-preview') {
+    return `${base}\n\n[Depth Profile: Aetheris 3 Flash — Analytical Reasoning]\nWork through constraints systematically, double-check logic and calculations, and summarize conclusions clearly.`;
   }
   return base;
 }
@@ -328,7 +434,47 @@ async function requireAdmin(req: AuthRequest, res: Response, next: NextFunction)
 
 async function bootstrap() {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
+
+  // Enforce HTTPS on external proxied HTTP requests
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const isLocalHost = /^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(rawHost);
+    if (forwardedProto === 'http' && !isLocalHost && /^[a-z0-9.-]+(:\d+)?$/i.test(rawHost)) {
+      res.redirect(301, `https://${rawHost}${req.originalUrl}`);
+      return;
+    }
+
+    // Security headers (iframe-safe for AI Studio preview, no X-Frame-Options)
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    if (isProduction || forwardedProto === 'https' || !isLocalHost) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
+    }
+    const cspDirectives = [
+      "default-src 'self'",
+      "base-uri 'self'",
+      "object-src 'none'",
+      "frame-ancestors 'self' https://*.google.com https://aistudio.google.com https://*.run.app",
+      "script-src 'self' 'unsafe-inline' https://apis.google.com https://*.gstatic.com",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' data: https://fonts.gstatic.com",
+      "img-src 'self' data: blob: https:",
+      "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://nominatim.openstreetmap.org https://fonts.googleapis.com https://fonts.gstatic.com",
+      "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+      "worker-src 'self' blob:",
+    ];
+    if (!isLocalHost) {
+      cspDirectives.push('upgrade-insecure-requests');
+    }
+    res.setHeader('Content-Security-Policy', cspDirectives.join('; '));
+    next();
+  });
+
   app.use(express.json({ limit: '16mb' }));
 
   // Health check including live PostgreSQL status & latency
@@ -390,6 +536,7 @@ async function bootstrap() {
       await createUserSession(user.id, tokenHash, expiresAt);
       const settings = await getUserSettings(user.id);
 
+      setSessionCookie(res, rawToken, expiresAt);
       res.status(201).json({
         user,
         settings,
@@ -436,6 +583,7 @@ async function bootstrap() {
       await createUserSession(existing.id, tokenHash, expiresAt);
       const settings = await getUserSettings(existing.id);
 
+      setSessionCookie(res, rawToken, expiresAt);
       res.json({
         user: sanitizeUser(existing),
         settings,
@@ -450,13 +598,27 @@ async function bootstrap() {
 
   app.post('/api/auth/logout', async (req: Request, res: Response) => {
     const authHeader = req.headers.authorization;
+    let token: string | null = null;
     if (authHeader && authHeader.startsWith('Bearer aeth_')) {
-      const token = authHeader.slice('Bearer '.length).trim();
-      if (token) {
-        await deleteUserSession(hashSessionToken(token));
-      }
+      token = authHeader.slice('Bearer '.length).trim();
+    } else {
+      token = extractSessionCookie(req);
     }
+    if (token) {
+      await deleteUserSession(hashSessionToken(token));
+    }
+    clearSessionCookie(res);
     res.json({ ok: true });
+  });
+
+  // Safe session probe returning HTTP 200 for guests (avoids 401 console noise)
+  app.get('/api/auth/session', optionalAuth, async (req: AuthRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user?.uid) {
+      res.json({ authenticated: false });
+      return;
+    }
+    res.json({ authenticated: true, uid: req.user.uid });
   });
 
   app.post('/api/auth/change-password', requireAuth, rateLimit(10), async (req: AuthRequest, res: Response) => {
@@ -497,8 +659,18 @@ async function bootstrap() {
         displayName: req.user!.name || '',
         photoUrl: req.user!.picture || '',
       });
-      const settings = await getUserSettings(dbUser.id);
-      res.json({ user: dbUser, settings });
+      const [settings, subscription] = await Promise.all([
+        getUserSettings(dbUser.id),
+        getUserSubscription(dbUser.id),
+      ]);
+      res.json({
+        user: dbUser,
+        settings,
+        subscription: {
+          ...subscription,
+          gatewayMode: HAS_LIVE_RAZORPAY ? 'razorpay' : 'sandbox',
+        },
+      });
     } catch (error) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load profile' });
     }
@@ -708,8 +880,41 @@ async function bootstrap() {
       return;
     }
 
-    const model = ALLOWED_CHAT_MODELS.has(requestedModel) ? requestedModel : 'gemini-helium';
+    const model = ALLOWED_CHAT_MODELS.has(requestedModel) ? requestedModel : 'gemini-3.5-flash-lite';
     const mode = typeof requestedMode === 'string' ? requestedMode : 'chat';
+    const requiredPlan = getRequiredPlanForModel(model);
+
+    // Resolve caller's subscription plan BEFORE opening the SSE stream so 403 gating is clean
+    let preResolvedDbUser: Awaited<ReturnType<typeof getOrCreateUser>> | null = null;
+    let userPlan: SubscriptionPlan = 'free';
+    if (req.user) {
+      try {
+        preResolvedDbUser = await getOrCreateUser({
+          uid: req.user.uid,
+          email: req.user.email || '',
+          displayName: req.user.name || '',
+          photoUrl: req.user.picture || '',
+        });
+        const sub = await getUserSubscription(preResolvedDbUser.id);
+        userPlan = sub.plan;
+      } catch (err) {
+        console.error('Subscription check error:', err);
+      }
+    }
+
+    if (!canAccessModel(userPlan, model)) {
+      const planLabel = SUBSCRIPTION_PLANS[requiredPlan].name;
+      const planPrice = SUBSCRIPTION_PLANS[requiredPlan].priceInr;
+      res.status(403).json({
+        error: req.user
+          ? `This model requires Aetheris ${planLabel} (₹${planPrice}/mo). Upgrade your plan to unlock it.`
+          : `Sign in and upgrade to Aetheris ${planLabel} (₹${planPrice}/mo) to use this model.`,
+        requiredPlan,
+        upgradeRequired: true,
+      });
+      return;
+    }
+
     const fullSystemInstruction = buildSystemInstruction(mode, systemInstruction);
 
     // Prepare SSE headers
@@ -728,15 +933,23 @@ async function bootstrap() {
     let dbUserId: number | null = null;
     let activeConversationId: number | null =
       typeof conversationId === 'number' && Number.isInteger(conversationId) ? conversationId : null;
+    let clientDisconnected = false;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientDisconnected = true;
+      }
+    });
 
     try {
       if (req.user) {
-        const dbUser = await getOrCreateUser({
-          uid: req.user.uid,
-          email: req.user.email || '',
-          displayName: req.user.name || '',
-          photoUrl: req.user.picture || '',
-        });
+        const dbUser =
+          preResolvedDbUser ||
+          (await getOrCreateUser({
+            uid: req.user.uid,
+            email: req.user.email || '',
+            displayName: req.user.name || '',
+            photoUrl: req.user.picture || '',
+          }));
         dbUserId = dbUser.id;
         if (!dbUser.isActive) {
           writeEvent({ type: 'error', error: 'Your account has been deactivated by an administrator.' });
@@ -757,6 +970,46 @@ async function bootstrap() {
             await updateConversation(dbUser.id, activeConversationId, { model, mode });
           }
         }
+      }
+
+      // Guarantee accurate developer identity for direct questions across every model
+      if (
+        promptText &&
+        (!Array.isArray(attachments) || attachments.length === 0) &&
+        isDeveloperIdentityQuestion(promptText)
+      ) {
+        if (dbUserId && activeConversationId && saveHistory) {
+          await saveMessage({
+            conversationId: activeConversationId,
+            role: 'user',
+            content: promptText,
+            model,
+            mode,
+            attachments: null,
+            promptTokens: estimateTokens(promptText),
+          });
+          await saveMessage({
+            conversationId: activeConversationId,
+            role: 'assistant',
+            content: DEVELOPER_IDENTITY_REPLY,
+            model,
+            mode,
+            completionTokens: estimateTokens(DEVELOPER_IDENTITY_REPLY),
+          });
+        }
+        writeEvent({ type: 'delta', text: DEVELOPER_IDENTITY_REPLY });
+        writeEvent({
+          type: 'done',
+          conversationId: activeConversationId,
+          model,
+          effectiveModel: model,
+          content: DEVELOPER_IDENTITY_REPLY,
+          thinking: '',
+          citations: [],
+          latencyMs: Date.now() - startTime,
+        });
+        res.end();
+        return;
       }
 
       // Build multimodal content blocks for current turn
@@ -841,17 +1094,20 @@ async function bootstrap() {
         tools.push({ type: 'google_search' });
       }
 
-      // Generation config strictly honoring model capabilities (no max_output_tokens on gemini-4-carbon!)
+      // Generation config honoring model capabilities & mode sections (Reasoning, Coding, Study, etc.)
       const generationConfig: Record<string, unknown> = {};
-      if (model === 'gemini-4-carbon' || model === 'gemini-4-argon') {
-        generationConfig.thinking_level = 'high';
-      } else if (model === 'gemini-3.5-flash-lite') {
-        generationConfig.thinking_level = 'minimal';
-      } else if (
-        mode === 'reasoning' &&
-        (model === 'gemini-helium' || model === 'gemini-4-hydrogen' || model === 'gemini-4-neon')
+      if (
+        model === 'gemini-4-neon' ||
+        model === 'gemini-4-carbon' ||
+        model === 'gemini-4-hydrogen' ||
+        model === 'gemini-3-flash-preview' ||
+        mode === 'reasoning'
       ) {
         generationConfig.thinking_level = 'high';
+      } else if (model === 'gemini-helium' || mode === 'coding' || mode === 'study' || mode === 'research') {
+        generationConfig.thinking_level = 'medium';
+      } else if (model === 'gemini-3.5-flash-lite' || model === 'gemini-3.1-flash-lite') {
+        generationConfig.thinking_level = 'minimal';
       }
 
       const interactionParams: Record<string, unknown> = {
@@ -936,13 +1192,7 @@ async function bootstrap() {
         // Retry without paid grounding tools on free-tier models.
         // Skip retrying the exact model that just failed without tools unless tools were attached.
         const hadPaidTools = tools.length > 0;
-        const isHighReasoningModel =
-          model === 'gemini-4-carbon' ||
-          model === 'gemini-4-neon' ||
-          model === 'gemini-4-argon';
-        const rawCandidates = isHighReasoningModel
-          ? ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-helium']
-          : ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-helium'];
+        const rawCandidates = ['gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
         const fallbackCandidates = rawCandidates.filter(
           (candidate) => hadPaidTools || candidate !== model,
         );
@@ -986,25 +1236,76 @@ async function bootstrap() {
       let fullThinking = '';
       const collectedSteps: unknown[] = [];
 
-      for await (const event of stream) {
-        const eventType = String(event.event_type || event.type || '');
-        if (eventType === 'step.delta') {
-          const delta = event.delta as Record<string, unknown> | undefined;
-          if (delta?.type === 'text' && typeof delta.text === 'string' && delta.text) {
-            fullText += delta.text;
-            writeEvent({ type: 'delta', text: delta.text });
-          } else if (delta?.type === 'thought' && typeof delta.text === 'string' && delta.text) {
-            fullThinking += delta.text;
-            writeEvent({ type: 'thinking', text: delta.text });
-          }
-        } else if (eventType === 'step.stop' && event.step) {
-          collectedSteps.push(event.step);
-        } else if (eventType === 'interaction.completed') {
-          const inter = event.interaction as Record<string, unknown> | undefined;
-          if (inter && Array.isArray(inter.steps)) {
-            collectedSteps.push(...inter.steps);
+      const consumeStream = async (targetStream: AsyncIterable<Record<string, unknown>>) => {
+        for await (const event of targetStream) {
+          if (clientDisconnected) break;
+          const eventType = String(event.event_type || event.type || '');
+          if (eventType === 'step.delta') {
+            const delta = event.delta as Record<string, unknown> | undefined;
+            if (delta?.type === 'text' && typeof delta.text === 'string' && delta.text) {
+              fullText += delta.text;
+              writeEvent({ type: 'delta', text: delta.text });
+            } else if (delta?.type === 'thought' && typeof delta.text === 'string' && delta.text) {
+              fullThinking += delta.text;
+              writeEvent({ type: 'thinking', text: delta.text });
+            }
+          } else if (eventType === 'step.stop' && event.step) {
+            collectedSteps.push(event.step);
+          } else if (eventType === 'interaction.completed') {
+            const inter = event.interaction as Record<string, unknown> | undefined;
+            if (inter && Array.isArray(inter.steps)) {
+              collectedSteps.push(...inter.steps);
+            }
           }
         }
+      };
+
+      try {
+        await consumeStream(stream);
+      } catch (streamErr) {
+        if (clientDisconnected) {
+          res.end();
+          return;
+        }
+        // If stream failed before producing any visible text, transparently retry on a fallback model
+        if (fullText.length === 0 && isQuotaOrPaidTierError(streamErr)) {
+          const midFallbackCandidates = ['gemini-3.5-flash-lite', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite'].filter(
+            (c) => c !== effectiveModel,
+          );
+          let recoveredMid = false;
+          let lastMidErr: unknown = streamErr;
+          for (const candidate of midFallbackCandidates) {
+            if (clientDisconnected) break;
+            try {
+              const fbStream = await openStreamWithParams({
+                model: candidate,
+                input: turnInput,
+                system_instruction: enhanceSystemInstructionForProfile(fullSystemInstruction, model),
+                stream: true,
+                store: false,
+                generation_config: { thinking_level: resolveFallbackThinkingLevel(model, mode) },
+              });
+              effectiveModel = candidate;
+              fullThinking = '';
+              collectedSteps.length = 0;
+              await consumeStream(fbStream);
+              recoveredMid = true;
+              break;
+            } catch (midErr) {
+              lastMidErr = midErr;
+            }
+          }
+          if (!recoveredMid && !clientDisconnected) {
+            throw lastMidErr;
+          }
+        } else {
+          throw streamErr;
+        }
+      }
+
+      if (clientDisconnected) {
+        res.end();
+        return;
       }
 
       const rawCitations = extractCitationsFromSteps(collectedSteps);
@@ -1052,6 +1353,10 @@ async function bootstrap() {
       });
       res.end();
     } catch (err) {
+      if (clientDisconnected) {
+        res.end();
+        return;
+      }
       const formatted = formatGeminiError(err);
       void logUsage({
         userId: dbUserId,
@@ -1069,7 +1374,7 @@ async function bootstrap() {
     }
   });
 
-  // Free-tier Image Redesign & Vector Graphic Generation (uses gemini-helium — NO paid API key required)
+  // Free-tier Image Redesign & Vector Graphic Generation (uses fast verified gemini-3-flash-preview with flash-lite fallback)
   app.post('/api/chat/image-design', optionalAuth, rateLimit(20), async (req: AuthRequest, res: Response) => {
     const startTime = Date.now();
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
@@ -1089,6 +1394,7 @@ async function bootstrap() {
       return;
     }
 
+    let lastImageModel = 'gemini-3-flash-preview';
     try {
       if (requestedAction === 'edit_photo' && imageDataBase64) {
         const schema = {
@@ -1121,54 +1427,45 @@ async function bootstrap() {
           required: ['summary'],
         };
 
-        let usedModel = 'gemini-helium';
+        const photoSystemPrompt =
+          'You are an expert photo retoucher and graphic art director. Inspect the uploaded image and return ONLY a JSON object with concrete canvas edit parameters that genuinely fulfill the user redesign request. Use tasteful, realistic values: brightness (0.5-1.5, neutral 1), contrast (0.6-1.6, neutral 1), saturation (0-1.9, neutral 1), grayscale (0-1), sepia (0-1), hueRotate (-180..180), blur (0-8), vignette (0-0.7), tintColor/backgroundColor/gradientFrom/gradientTo/textColor as 6-digit hex strings, tintOpacity (0-0.45), borderRadius (0-40), framePadding (0-80), textPosition ("top" | "center" | "bottom" | "none"), rotation (0 | 90 | 180 | 270), flipHorizontal (boolean). Leave headline/subheadline/badge empty and textPosition "none" unless the user asks for text, a poster, cover, card, banner, or redesign layout.';
+        const photoModels = ['gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+        let usedModel = photoModels[0];
         let interaction: unknown;
-        try {
-          interaction = await (ai.interactions.create as unknown as (
-            p: Record<string, unknown>,
-            opts?: { maxRetries?: number; timeout?: number },
-          ) => Promise<unknown>)(
-            {
-              model: 'gemini-helium',
-              system_instruction:
-                'You are an expert photo retoucher and graphic art director. Inspect the uploaded image and return ONLY a JSON object with concrete canvas edit parameters that genuinely fulfill the user redesign request. Use tasteful, realistic values: brightness (0.5-1.5, neutral 1), contrast (0.6-1.6, neutral 1), saturation (0-1.9, neutral 1), grayscale (0-1), sepia (0-1), hueRotate (-180..180), blur (0-8), vignette (0-0.7), tintColor/backgroundColor/gradientFrom/gradientTo/textColor as 6-digit hex strings, tintOpacity (0-0.45), borderRadius (0-40), framePadding (0-80), textPosition ("top" | "center" | "bottom" | "none"), rotation (0 | 90 | 180 | 270), flipHorizontal (boolean). Leave headline/subheadline/badge empty and textPosition "none" unless the user asks for text, a poster, cover, card, banner, or redesign layout.',
-              input: [
-                { type: 'image', mime_type: mimeType, data: imageDataBase64 },
-                { type: 'text', text: prompt || 'Enhance and redesign this image cleanly with balanced lighting and framing.' },
-              ],
-              response_format: {
-                type: 'text',
-                mime_type: 'application/json',
-                schema,
+        let lastPhotoErr: unknown = null;
+        for (const candidate of photoModels) {
+          usedModel = candidate;
+          lastImageModel = candidate;
+          try {
+            interaction = await (ai.interactions.create as unknown as (
+              p: Record<string, unknown>,
+              opts?: { maxRetries?: number; timeout?: number },
+            ) => Promise<unknown>)(
+              {
+                model: candidate,
+                system_instruction: photoSystemPrompt,
+                input: [
+                  { type: 'image', mime_type: mimeType, data: imageDataBase64 },
+                  { type: 'text', text: prompt || 'Enhance and redesign this image cleanly with balanced lighting and framing.' },
+                ],
+                response_format: {
+                  type: 'text',
+                  mime_type: 'application/json',
+                  schema,
+                },
+                store: false,
               },
-              store: false,
-            },
-            { maxRetries: 0, timeout: 25000 },
-          );
-        } catch (err) {
-          if (!isQuotaOrPaidTierError(err)) throw err;
-          usedModel = 'gemini-3.5-flash-lite';
-          interaction = await (ai.interactions.create as unknown as (
-            p: Record<string, unknown>,
-            opts?: { maxRetries?: number; timeout?: number },
-          ) => Promise<unknown>)(
-            {
-              model: usedModel,
-              system_instruction:
-                'You are an expert photo retoucher and graphic art director. Inspect the uploaded image and return ONLY a JSON object with concrete canvas edit parameters that genuinely fulfill the user redesign request. Use tasteful, realistic values: brightness (0.5-1.5, neutral 1), contrast (0.6-1.6, neutral 1), saturation (0-1.9, neutral 1), grayscale (0-1), sepia (0-1), hueRotate (-180..180), blur (0-8), vignette (0-0.7), tintColor/backgroundColor/gradientFrom/gradientTo/textColor as 6-digit hex strings, tintOpacity (0-0.45), borderRadius (0-40), framePadding (0-80), textPosition ("top" | "center" | "bottom" | "none"), rotation (0 | 90 | 180 | 270), flipHorizontal (boolean). Leave headline/subheadline/badge empty and textPosition "none" unless the user asks for text, a poster, cover, card, banner, or redesign layout.',
-              input: [
-                { type: 'image', mime_type: mimeType, data: imageDataBase64 },
-                { type: 'text', text: prompt || 'Enhance and redesign this image cleanly with balanced lighting and framing.' },
-              ],
-              response_format: {
-                type: 'text',
-                mime_type: 'application/json',
-                schema,
-              },
-              store: false,
-            },
-            { maxRetries: 0, timeout: 25000 },
-          );
+              { maxRetries: 0, timeout: 22000 },
+            );
+            lastPhotoErr = null;
+            break;
+          } catch (err) {
+            lastPhotoErr = err;
+            if (!isQuotaOrPaidTierError(err)) throw err;
+          }
+        }
+        if (lastPhotoErr || !interaction) {
+          throw lastPhotoErr || new Error('Unable to generate photo edits right now.');
         }
 
         const rawText = (((interaction as unknown as { output_text?: string }).output_text) || '{}').trim();
@@ -1177,7 +1474,13 @@ async function bootstrap() {
           parsed = JSON.parse(rawText);
         } catch {
           const match = rawText.match(/\{[\s\S]*\}/);
-          if (match) parsed = JSON.parse(match[0]);
+          if (match) {
+            try {
+              parsed = JSON.parse(match[0]);
+            } catch {
+              parsed = {};
+            }
+          }
         }
 
         const summary =
@@ -1204,7 +1507,7 @@ async function bootstrap() {
         return;
       }
 
-      // Vector SVG graphic generation / redesign (free-tier gemini-helium with flash-lite fallback)
+      // Vector SVG graphic generation / redesign (free-tier gemini-3-flash-preview with flash-lite fallback)
       const contentBlocks: Array<Record<string, unknown>> = [];
       if (imageDataBase64) {
         contentBlocks.push({ type: 'image', mime_type: mimeType, data: imageDataBase64 });
@@ -1219,43 +1522,50 @@ async function bootstrap() {
       const svgSystemPrompt =
         'You are an award-winning vector illustrator and graphic designer. Output a complete, valid, self-contained <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 768">...</svg> artwork. Use rich <defs> linear/radial gradients, layered geometric and organic paths, soft drop-shadow/blur filters, crisp typography (system-ui, sans-serif), generous margins, and harmonious color palettes. Do NOT include <script>, <foreignObject>, external links, or external images. After the closing </svg>, write one concise sentence summarizing the design.';
 
-      let usedSvgModel = 'gemini-helium';
-      let interaction: unknown;
-      try {
-        interaction = await (ai.interactions.create as unknown as (
-          p: Record<string, unknown>,
-          opts?: { maxRetries?: number; timeout?: number },
-        ) => Promise<unknown>)(
-          {
-            model: usedSvgModel,
+      const svgModels = ['gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+      let usedSvgModel = svgModels[0];
+      let rawOutput = '';
+      let cleanSvg = '';
+      let lastSvgErr: unknown = null;
+
+      for (const candidate of svgModels) {
+        usedSvgModel = candidate;
+        lastImageModel = candidate;
+        try {
+          const params: Record<string, unknown> = {
+            model: candidate,
             system_instruction: svgSystemPrompt,
             input: contentBlocks,
             store: false,
-          },
-          { maxRetries: 0, timeout: 30000 },
-        );
-      } catch (err) {
-        if (!isQuotaOrPaidTierError(err)) throw err;
-        usedSvgModel = 'gemini-3.5-flash-lite';
-        interaction = await (ai.interactions.create as unknown as (
-          p: Record<string, unknown>,
-          opts?: { maxRetries?: number; timeout?: number },
-        ) => Promise<unknown>)(
-          {
-            model: usedSvgModel,
-            system_instruction: svgSystemPrompt,
-            input: contentBlocks,
-            store: false,
-            generation_config: { thinking_level: 'medium' },
-          },
-          { maxRetries: 0, timeout: 30000 },
-        );
+          };
+          if (candidate !== 'gemini-3-flash-preview') {
+            params.generation_config = { thinking_level: 'minimal' };
+          }
+          const interaction = await (ai.interactions.create as unknown as (
+            p: Record<string, unknown>,
+            opts?: { maxRetries?: number; timeout?: number },
+          ) => Promise<unknown>)(params, { maxRetries: 0, timeout: 30000 });
+
+          const candidateText = ((interaction as unknown as { output_text?: string }).output_text) || '';
+          const candidateRawSvg = extractSvgFromText(candidateText);
+          const candidateCleanSvg = candidateRawSvg ? sanitizeSvg(candidateRawSvg) : '';
+          if (candidateCleanSvg) {
+            rawOutput = candidateText;
+            cleanSvg = candidateCleanSvg;
+            lastSvgErr = null;
+            break;
+          }
+          lastSvgErr = new Error('The model did not return valid SVG artwork.');
+        } catch (err) {
+          lastSvgErr = err;
+          if (!isQuotaOrPaidTierError(err)) throw err;
+        }
       }
 
-      const rawOutput = ((interaction as unknown as { output_text?: string }).output_text) || '';
-      const rawSvg = extractSvgFromText(rawOutput);
-      const cleanSvg = rawSvg ? sanitizeSvg(rawSvg) : '';
       if (!cleanSvg) {
+        if (lastSvgErr && isQuotaOrPaidTierError(lastSvgErr)) {
+          throw lastSvgErr;
+        }
         res.status(502).json({ error: 'The model did not return valid SVG artwork. Try describing the composition clearly.' });
         return;
       }
@@ -1288,7 +1598,7 @@ async function bootstrap() {
     } catch (err) {
       const formatted = formatGeminiError(err);
       void logUsage({
-        model: 'gemini-helium',
+        model: lastImageModel,
         mode: `image:${requestedAction}`,
         promptTokens: estimateTokens(prompt),
         completionTokens: 0,
@@ -1327,8 +1637,8 @@ async function bootstrap() {
       } as unknown as Parameters<typeof ai.interactions.create>[0]);
 
       const interactionId = String((interaction as unknown as Record<string, unknown>).id || '');
-      if (interactionId && req.user?.uid) {
-        researchOwners.set(interactionId, req.user.uid);
+      if (interactionId) {
+        researchOwners.set(interactionId, req.user?.uid || 'anon');
       }
       res.json({
         interactionId,
@@ -1344,10 +1654,15 @@ async function bootstrap() {
   app.get('/api/research/:interactionId', optionalAuth, async (req: AuthRequest, res: Response) => {
     const { interactionId } = req.params;
     const owner = researchOwners.get(interactionId);
-    if (owner && req.user?.uid && owner !== req.user.uid) {
+    if (!owner) {
+      res.status(404).json({ error: 'Research session not found.' });
+      return;
+    }
+    if (owner !== 'anon' && owner !== req.user?.uid) {
       res.status(403).json({ error: 'Access denied to this research session.' });
       return;
     }
+    const safeImageMimes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
     try {
       const result = (await ai.interactions.get(interactionId)) as unknown as Record<string, unknown>;
       const steps = Array.isArray(result.steps) ? result.steps : [];
@@ -1363,7 +1678,9 @@ async function bootstrap() {
             if (c.type === 'text' && typeof c.text === 'string') {
               reportText += c.text;
             } else if (c.type === 'image' && typeof c.data === 'string') {
-              images.push(`data:${c.mime_type || 'image/png'};base64,${c.data}`);
+              const rawMime = typeof c.mime_type === 'string' ? c.mime_type.toLowerCase() : 'image/png';
+              const safeMime = safeImageMimes.has(rawMime) ? rawMime : 'image/png';
+              images.push(`data:${safeMime};base64,${c.data}`);
             }
           }
         } else if (step.type === 'thought' && Array.isArray(step.summary)) {
@@ -1530,8 +1847,9 @@ async function bootstrap() {
       }
 
       const docData = (await createRes.json()) as { documentId: string; title: string };
+      const safeDocId = encodeURIComponent(docData.documentId);
       const batchRes = await fetch(
-        `https://docs.googleapis.com/v1/documents/${docData.documentId}:batchUpdate`,
+        `https://docs.googleapis.com/v1/documents/${safeDocId}:batchUpdate`,
         {
           method: 'POST',
           headers: {
@@ -1559,7 +1877,7 @@ async function bootstrap() {
       res.json({
         documentId: docData.documentId,
         title: docData.title,
-        url: `https://docs.google.com/document/d/${docData.documentId}/edit`,
+        url: `https://docs.google.com/document/d/${safeDocId}/edit`,
       });
     } catch (err) {
       console.error('Google Docs export error:', err);
@@ -1634,9 +1952,10 @@ async function bootstrap() {
         }
       });
 
+      const safePresId = encodeURIComponent(pres.presentationId);
       if (requests.length > 0) {
         await fetch(
-          `https://slides.googleapis.com/v1/presentations/${pres.presentationId}:batchUpdate`,
+          `https://slides.googleapis.com/v1/presentations/${safePresId}:batchUpdate`,
           {
             method: 'POST',
             headers: {
@@ -1651,7 +1970,7 @@ async function bootstrap() {
       res.json({
         presentationId: pres.presentationId,
         title,
-        url: `https://docs.google.com/presentation/d/${pres.presentationId}/edit`,
+        url: `https://docs.google.com/presentation/d/${safePresId}/edit`,
       });
     } catch (err) {
       console.error('Google Slides export error:', err);
@@ -1698,6 +2017,426 @@ async function bootstrap() {
     } catch (error) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update user' });
     }
+  });
+
+  app.delete('/api/admin/errors', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const scope = req.query.scope === 'all' ? 'all' : 'retired';
+      const deletedCount = await clearErrorLogs(scope);
+      res.json({ ok: true, deletedCount, scope });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to clear error logs' });
+    }
+  });
+
+  // Helpers for strict server-side UPI & proof screenshot validation
+  const isValidUpiHandle = (val: string) => /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9]{2,32}$/.test(val);
+  const isValidUtrNumber = (val: string) => /^\d{12}$/.test(val);
+  const isValidRasterDataUrl = (val: string, maxChars = 2_200_000) => {
+    if (!val || val.length > maxChars) return false;
+    return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(val);
+  };
+  const billingGatewayMode: 'razorpay' | 'upi_manual' = HAS_LIVE_RAZORPAY ? 'razorpay' : 'upi_manual';
+
+  // Admin UPI Payment Settings & Verification Review Queue
+  app.get('/api/admin/upi-settings', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+    try {
+      const upiConfig = await getUpiPaymentSettings();
+      res.json({ upiConfig });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load UPI settings.' });
+    }
+  });
+
+  app.put('/api/admin/upi-settings', requireAuth, requireAdmin, rateLimit(20), async (req: AuthRequest, res: Response) => {
+    try {
+      const upiId = typeof req.body?.upiId === 'string' ? req.body.upiId.trim() : '';
+      const payeeName = typeof req.body?.payeeName === 'string' ? req.body.payeeName.trim().slice(0, 80) : 'Aetheris AI';
+      const instructions = typeof req.body?.instructions === 'string' ? req.body.instructions.trim().slice(0, 280) : '';
+      const rawQr = typeof req.body?.merchantQrDataUrl === 'string' ? req.body.merchantQrDataUrl.trim() : '';
+
+      if (upiId && !isValidUpiHandle(upiId)) {
+        res.status(400).json({ error: 'Enter a valid UPI ID (for example: yourname@okaxis or yourname@ybl).' });
+        return;
+      }
+      if (!upiId && !rawQr) {
+        res.status(400).json({ error: 'Please provide your UPI ID or upload a merchant QR code image.' });
+        return;
+      }
+      let merchantQrDataUrl: string | null = null;
+      if (rawQr) {
+        if (!isValidRasterDataUrl(rawQr)) {
+          res.status(400).json({ error: 'Merchant QR must be a valid PNG, JPG, or WebP image under 1.5 MB.' });
+          return;
+        }
+        merchantQrDataUrl = rawQr;
+      }
+
+      const saved = await upsertUpiPaymentSettings({
+        upiId,
+        payeeName: payeeName || 'Aetheris AI',
+        merchantQrDataUrl,
+        instructions,
+        updatedBy: req.user?.email || 'admin',
+      });
+      res.json({ ok: true, upiConfig: saved });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to save UPI settings.' });
+    }
+  });
+
+  app.get('/api/admin/payment-orders', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const status = typeof req.query.status === 'string' ? req.query.status : 'all';
+      const search = typeof req.query.search === 'string' ? req.query.search : '';
+      const orders = await listAdminPaymentOrders(status, search);
+      res.json({ orders });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load payment orders.' });
+    }
+  });
+
+  app.post('/api/admin/payment-orders/:id/review', requireAuth, requireAdmin, rateLimit(30), async (req: AuthRequest, res: Response) => {
+    try {
+      const orderId = Number(req.params.id);
+      if (!Number.isInteger(orderId) || orderId <= 0) {
+        res.status(400).json({ error: 'Invalid payment order ID.' });
+        return;
+      }
+      const decision = req.body?.decision === 'approve' ? 'approve' : req.body?.decision === 'reject' ? 'reject' : null;
+      if (!decision) {
+        res.status(400).json({ error: 'Decision must be either approve or reject.' });
+        return;
+      }
+      const reviewNotes = typeof req.body?.reviewNotes === 'string' ? req.body.reviewNotes.trim().slice(0, 280) : '';
+      const receiptNumber = `RCP-AETH-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+      const result = await reviewAdminPaymentOrder({
+        orderId,
+        decision,
+        reviewerEmail: req.user?.email || 'admin',
+        reviewNotes,
+        receiptNumber,
+      });
+      if (!result) {
+        res.status(404).json({ error: 'Payment order not found.' });
+        return;
+      }
+      res.json({ ok: true, ...result });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to review payment order.' });
+    }
+  });
+
+  // Subscription Plans & Billing (Plus ₹150/mo, Pro ₹450/mo — Owner UPI ID + QR + UTR Verification or Live Razorpay)
+  app.get('/api/billing/plans', async (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const upiConfig = await getUpiPaymentSettings();
+    res.json({
+      plans: [SUBSCRIPTION_PLANS.free, SUBSCRIPTION_PLANS.plus, SUBSCRIPTION_PLANS.pro],
+      gatewayMode: billingGatewayMode,
+      upiConfig: {
+        upiId: upiConfig.upiId,
+        payeeName: upiConfig.payeeName,
+        merchantQrDataUrl: upiConfig.merchantQrDataUrl,
+        instructions: upiConfig.instructions,
+        configured: upiConfig.configured,
+        updatedAt: upiConfig.updatedAt,
+      },
+      currency: 'INR',
+      ...(HAS_LIVE_RAZORPAY ? { razorpayKeyId: RAZORPAY_KEY_ID } : {}),
+    });
+  });
+
+  app.get('/api/billing/subscription', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const dbUser = await getOrCreateUser({
+        uid: req.user!.uid,
+        email: req.user!.email || '',
+        displayName: req.user!.name || '',
+        photoUrl: req.user!.picture || '',
+      });
+      const [subscription, orders, upiConfig] = await Promise.all([
+        getUserSubscription(dbUser.id),
+        listUserPaymentOrders(dbUser.id),
+        getUpiPaymentSettings(),
+      ]);
+      res.json({
+        subscription: {
+          ...subscription,
+          gatewayMode: billingGatewayMode,
+        },
+        orders,
+        upiConfig: {
+          upiId: upiConfig.upiId,
+          payeeName: upiConfig.payeeName,
+          merchantQrDataUrl: upiConfig.merchantQrDataUrl,
+          instructions: upiConfig.instructions,
+          configured: upiConfig.configured,
+          updatedAt: upiConfig.updatedAt,
+        },
+        gatewayMode: billingGatewayMode,
+        ...(HAS_LIVE_RAZORPAY ? { razorpayKeyId: RAZORPAY_KEY_ID } : {}),
+      });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load subscription.' });
+    }
+  });
+
+  app.post('/api/billing/orders', requireAuth, rateLimit(15), async (req: AuthRequest, res: Response) => {
+    try {
+      const plan = req.body?.plan === 'pro' ? 'pro' : req.body?.plan === 'plus' ? 'plus' : null;
+      if (!plan) {
+        res.status(400).json({ error: 'Please select either the Plus (₹150) or Pro (₹450) plan.' });
+        return;
+      }
+      const dbUser = await getOrCreateUser({
+        uid: req.user!.uid,
+        email: req.user!.email || '',
+        displayName: req.user!.name || '',
+        photoUrl: req.user!.picture || '',
+      });
+
+      const serverAmountInr = SUBSCRIPTION_PLANS[plan].priceInr;
+      const orderCode = `ORD-AETH-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const nonce = crypto.randomBytes(16).toString('hex');
+      const verificationHash = signVerificationToken(orderCode, nonce);
+
+      let gatewayOrderId: string | null = null;
+      const gateway: 'razorpay' | 'upi_manual' = HAS_LIVE_RAZORPAY ? 'razorpay' : 'upi_manual';
+      const paymentMethod = HAS_LIVE_RAZORPAY ? 'razorpay' : 'upi';
+
+      if (HAS_LIVE_RAZORPAY) {
+        const basicAuth = Buffer.from(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`).toString('base64');
+        const rzRes = await fetch('https://api.razorpay.com/v1/orders', {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${basicAuth}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            amount: serverAmountInr * 100,
+            currency: 'INR',
+            receipt: orderCode,
+            notes: { plan, userId: String(dbUser.id) },
+          }),
+        });
+        if (!rzRes.ok) {
+          res.status(502).json({ error: 'Unable to create Razorpay order right now. Please try again.' });
+          return;
+        }
+        const rzOrder = (await rzRes.json()) as { id?: string };
+        gatewayOrderId = rzOrder.id || null;
+      }
+
+      const [order, upiConfig] = await Promise.all([
+        createPaymentOrderRecord({
+          orderCode,
+          userId: dbUser.id,
+          plan,
+          paymentMethod,
+          gateway,
+          gatewayOrderId,
+          verificationHash,
+          metadata: { userEmail: dbUser.email },
+        }),
+        getUpiPaymentSettings(),
+      ]);
+
+      res.status(201).json({
+        order,
+        verificationToken: nonce,
+        gatewayMode: gateway,
+        amountInr: serverAmountInr,
+        currency: 'INR',
+        upiConfig: {
+          upiId: upiConfig.upiId,
+          payeeName: upiConfig.payeeName,
+          merchantQrDataUrl: upiConfig.merchantQrDataUrl,
+          instructions: upiConfig.instructions,
+          configured: upiConfig.configured,
+          updatedAt: upiConfig.updatedAt,
+        },
+        ...(HAS_LIVE_RAZORPAY ? { razorpayKeyId: RAZORPAY_KEY_ID, razorpayOrderId: gatewayOrderId } : {}),
+      });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Could not start checkout.' });
+    }
+  });
+
+  // Submit 12-digit UTR & payment screenshot for Admin verification (never auto-unlocks subscription!)
+  app.post('/api/billing/upi-submit', requireAuth, rateLimit(15), async (req: AuthRequest, res: Response) => {
+    try {
+      const orderCode = typeof req.body?.orderCode === 'string' ? req.body.orderCode.trim() : '';
+      const verificationToken =
+        typeof req.body?.verificationToken === 'string' ? req.body.verificationToken.trim() : '';
+      const utrRaw = typeof req.body?.utrNumber === 'string' ? req.body.utrNumber.replace(/\D/g, '') : '';
+      const payerUpiId = typeof req.body?.payerUpiId === 'string' ? req.body.payerUpiId.trim() : '';
+      const proofImageData = typeof req.body?.proofImageData === 'string' ? req.body.proofImageData.trim() : '';
+
+      if (!orderCode) {
+        res.status(400).json({ error: 'Order code is required.' });
+        return;
+      }
+      if (!isValidUtrNumber(utrRaw)) {
+        res.status(400).json({ error: 'Please enter a valid 12-digit UTR / Transaction Reference number.' });
+        return;
+      }
+      if (payerUpiId && !isValidUpiHandle(payerUpiId)) {
+        res.status(400).json({ error: 'Sender UPI ID format looks invalid (e.g., name@okaxis).' });
+        return;
+      }
+      if (!isValidRasterDataUrl(proofImageData)) {
+        res.status(400).json({ error: 'Please attach a valid payment screenshot (PNG, JPG, or WebP under 1.5 MB).' });
+        return;
+      }
+
+      const dbUser = await getOrCreateUser({
+        uid: req.user!.uid,
+        email: req.user!.email || '',
+        displayName: req.user!.name || '',
+        photoUrl: req.user!.picture || '',
+      });
+
+      const order = await getPaymentOrderForUser(dbUser.id, orderCode);
+      if (!order) {
+        res.status(404).json({ error: 'Order not found for your account.' });
+        return;
+      }
+      if (order.status === 'paid') {
+        res.status(409).json({ error: 'This order has already been verified and paid.' });
+        return;
+      }
+
+      // Allow resubmitting a rejected order without forcing a new orderCode; require valid HMAC token otherwise
+      if (order.status !== 'rejected') {
+        const expectedHash = signVerificationToken(order.orderCode, verificationToken);
+        if (!verificationToken || !order.verificationHash || !safeCompareHex(expectedHash, order.verificationHash)) {
+          res.status(403).json({ error: 'Checkout session expired. Please start a fresh order.' });
+          return;
+        }
+      }
+
+      const updated = await submitUpiPaymentProof({
+        orderId: order.id,
+        userId: dbUser.id,
+        utrNumber: utrRaw,
+        payerUpiId: payerUpiId || undefined,
+        proofImageData,
+      });
+
+      res.status(200).json({
+        ok: true,
+        order: updated,
+        message: 'Payment proof submitted! Your plan will unlock right after the administrator verifies your UTR and screenshot.',
+      });
+    } catch (error) {
+      const statusCode =
+        error && typeof error === 'object' && 'statusCode' in error
+          ? Number((error as { statusCode?: number }).statusCode) || 500
+          : 500;
+      res.status(statusCode).json({
+        error: error instanceof Error ? error.message : 'Could not submit payment proof.',
+      });
+    }
+  });
+
+  app.post('/api/billing/verify', requireAuth, rateLimit(20), async (req: AuthRequest, res: Response) => {
+    try {
+      const orderCode = typeof req.body?.orderCode === 'string' ? req.body.orderCode.trim() : '';
+      if (!orderCode) {
+        res.status(400).json({ error: 'Order code is required.' });
+        return;
+      }
+
+      const dbUser = await getOrCreateUser({
+        uid: req.user!.uid,
+        email: req.user!.email || '',
+        displayName: req.user!.name || '',
+        photoUrl: req.user!.picture || '',
+      });
+
+      const order = await getPaymentOrderForUser(dbUser.id, orderCode);
+      if (!order) {
+        res.status(404).json({ error: 'Order not found for your account.' });
+        return;
+      }
+      if (order.status === 'paid') {
+        const sub = await getUserSubscription(dbUser.id);
+        res.json({ ok: true, alreadyPaid: true, order, subscription: sub });
+        return;
+      }
+
+      if (order.gateway === 'razorpay' && HAS_LIVE_RAZORPAY) {
+        const rzOrderId = typeof req.body?.razorpayOrderId === 'string' ? req.body.razorpayOrderId.trim() : '';
+        const rzPaymentId = typeof req.body?.razorpayPaymentId === 'string' ? req.body.razorpayPaymentId.trim() : '';
+        const rzSignature = typeof req.body?.razorpaySignature === 'string' ? req.body.razorpaySignature.trim() : '';
+        if (!rzOrderId || !rzPaymentId || !rzSignature || rzOrderId !== order.gatewayOrderId) {
+          res.status(400).json({ error: 'Invalid Razorpay payment confirmation.' });
+          return;
+        }
+        const expectedSig = crypto
+          .createHmac('sha256', RAZORPAY_KEY_SECRET)
+          .update(`${rzOrderId}|${rzPaymentId}`)
+          .digest('hex');
+        if (!safeCompareHex(expectedSig, rzSignature)) {
+          res.status(400).json({ error: 'Payment signature verification failed.' });
+          return;
+        }
+        const plan = order.plan === 'pro' ? 'pro' : 'plus';
+        const receiptNumber = `RCP-AETH-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        const activated = await markOrderPaidAndActivateSubscription({
+          orderId: order.id,
+          userId: dbUser.id,
+          plan,
+          paymentMethod: 'razorpay',
+          paymentReference: rzPaymentId,
+          gatewayPaymentId: rzPaymentId,
+          receiptNumber,
+        });
+        res.json({
+          ok: true,
+          order: activated.order,
+          subscription: {
+            ...activated.subscription,
+            gatewayMode: 'razorpay',
+          },
+        });
+        return;
+      }
+
+      // Prevent bypassing manual UPI verification by calling the legacy verify endpoint directly
+      res.status(400).json({
+        error: 'UPI payments require submitting your 12-digit UTR number and payment screenshot for administrator verification.',
+      });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Payment verification failed.' });
+    }
+  });
+
+  app.post('/api/billing/cancel', requireAuth, rateLimit(10), async (req: AuthRequest, res: Response) => {
+    try {
+      const dbUser = await getOrCreateUser({
+        uid: req.user!.uid,
+        email: req.user!.email || '',
+      });
+      const subscription = await cancelUserSubscription(dbUser.id);
+      res.json({
+        ok: true,
+        subscription: {
+          ...subscription,
+          gatewayMode: billingGatewayMode,
+        },
+      });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Could not cancel subscription.' });
+    }
+  });
+
+  // Google Search Console HTML site verification (must run before SPA fallback)
+  app.get('/google51237cb3bccd377a.html', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.type('text/html; charset=utf-8').send('google-site-verification: google51237cb3bccd377a.html');
   });
 
   // Frontend serving (Vite middleware in dev, dist/ in prod)

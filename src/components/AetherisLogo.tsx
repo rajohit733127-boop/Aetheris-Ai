@@ -11,30 +11,33 @@ export const AetherisLogo: React.FC<AetherisLogoProps> = ({
   showText = true,
   className = '',
 }) => {
+  const showAura = size >= 20;
+
   return (
-    <span className={`inline-flex items-center gap-2.5 select-none whitespace-nowrap shrink-0 ${className}`}>
-      <svg
-        width={size}
-        height={size}
-        viewBox="0 0 36 36"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        aria-hidden="true"
-        className="shrink-0"
+    <span
+      className={`group/logo inline-flex items-center gap-2.5 select-none whitespace-nowrap shrink-0 ${className}`}
+    >
+      <span
+        className="relative inline-flex shrink-0 items-center justify-center rounded-full"
+        style={{ width: size, height: size }}
       >
-        <rect width="36" height="36" rx="10" fill="#0B1B3B" className="dark:fill-[#1D4ED8]" />
-        <path
-          d="M18 7L27.5 24.5H22.8L18 15.2L13.2 24.5H8.5L18 7Z"
-          fill="#FFFFFF"
+        {showAura && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-1 rounded-full opacity-65 blur-md transition-opacity duration-300 group-hover/logo:opacity-100 aetheris-logo-aura"
+          />
+        )}
+        <img
+          src="/icon-192.png"
+          alt="Aetheris AI logo"
+          width={size}
+          height={size}
+          draggable={false}
+          className="relative h-full w-full rounded-full object-cover ring-1 ring-white/35 shadow-[0_3px_12px_rgba(37,99,235,0.45)] transition-transform duration-300 group-hover/logo:scale-105"
         />
-        <path
-          d="M14.8 24.5L18 19L21.2 24.5L18 28.5L14.8 24.5Z"
-          fill="#60A5FA"
-          className="dark:fill-[#BFDBFE]"
-        />
-      </svg>
+      </span>
       {showText && (
-        <span className="font-display text-[17px] font-bold tracking-[-0.025em] text-[#0B1B3B] dark:text-white">
+        <span className="font-display text-[17.5px] font-bold tracking-[-0.025em] bg-gradient-to-r from-[#0B1B3B] via-[#1D4ED8] to-[#6D28D9] bg-clip-text text-transparent dark:from-white dark:via-sky-200 dark:to-violet-300">
           Aetheris
         </span>
       )}

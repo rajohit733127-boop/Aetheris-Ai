@@ -14,9 +14,10 @@ import {
   LogOut,
   LogIn,
   X,
+  Crown,
 } from 'lucide-react';
 import { AetherisLogo } from './AetherisLogo';
-import type { AppUser, AppView, ConversationItem, FolderItem } from '../types/app';
+import type { AppUser, AppView, ConversationItem, FolderItem, SubscriptionPlan } from '../types/app';
 import { filterConversations, formatRelativeDate } from '../utils/chatUtils';
 
 interface SidebarProps {
@@ -27,6 +28,7 @@ interface SidebarProps {
   folders: FolderItem[];
   activeConversationId: number | null;
   user: AppUser | null;
+  subscriptionPlan?: SubscriptionPlan;
   isAuthenticated: boolean;
   onToggleCollapse: () => void;
   onCloseMobile: () => void;
@@ -50,6 +52,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   folders,
   activeConversationId,
   user,
+  subscriptionPlan = 'free',
   isAuthenticated,
   onToggleCollapse,
   onCloseMobile,
@@ -83,12 +86,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setCreatingFolder(false);
   };
 
-  const navItems: Array<{ id: AppView; label: string; icon: React.ReactNode }> = [
+  const navItems: Array<{ id: AppView; label: string; icon: React.ReactNode; badge?: string }> = [
     { id: 'chat', label: 'Chat', icon: <MessageSquare className="h-4 w-4 shrink-0" /> },
+    {
+      id: 'billing',
+      label: 'Plans & Billing',
+      icon: <Crown className="h-4 w-4 shrink-0 text-amber-500 dark:text-amber-300" />,
+      badge: subscriptionPlan === 'free' ? '₹150+' : subscriptionPlan.toUpperCase(),
+    },
   ];
 
   const sidebarBody = (
-    <div className="flex h-full flex-col bg-[#F7FAFE] text-[#0B1B3B] dark:bg-[#050914] dark:text-[#EEF3FF]">
+    <div className="flex h-full flex-col bg-[#F7FAFE] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-[#0B1B3B] dark:bg-[#050914] dark:text-[#EEF3FF]">
       {/* Brand header */}
       <div className="flex h-16 items-center justify-between px-4">
         {!collapsed ? (
@@ -163,7 +172,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
               } ${collapsed ? 'justify-center px-0' : ''}`}
             >
               {item.icon}
-              {!collapsed && <span className="truncate">{item.label}</span>}
+              {!collapsed && <span className="flex-1 truncate text-left">{item.label}</span>}
+              {!collapsed && item.badge && (
+                <span
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                    subscriptionPlan === 'pro'
+                      ? 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-200'
+                      : subscriptionPlan === 'plus'
+                      ? 'bg-sky-500/20 text-sky-700 dark:text-sky-200'
+                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {item.badge}
+                </span>
+              )}
             </button>
           );
         })}
@@ -426,8 +448,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {!collapsed && (
               <>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-semibold text-[#0B1B3B] dark:text-white">
-                    {user.displayName || 'Workspace User'}
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-xs font-semibold text-[#0B1B3B] dark:text-white">
+                      {user.displayName || 'Workspace User'}
+                    </span>
+                    <span
+                      className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-bold uppercase ${
+                        subscriptionPlan === 'pro'
+                          ? 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-200'
+                          : subscriptionPlan === 'plus'
+                          ? 'bg-sky-500/20 text-sky-700 dark:text-sky-200'
+                          : 'bg-slate-200 text-slate-600 dark:bg-white/10 dark:text-slate-300'
+                      }`}
+                    >
+                      {subscriptionPlan}
+                    </span>
                   </div>
                   <div className="truncate text-[11px] text-[#7B8EAD] dark:text-slate-400">
                     {user.email}
@@ -480,7 +515,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       {/* Desktop rail */}
       <aside
-        className={`hidden h-screen shrink-0 transition-all duration-200 lg:block ${
+        className={`hidden h-[100dvh] shrink-0 transition-all duration-200 lg:block ${
           collapsed ? 'w-[70px]' : 'w-[272px]'
         }`}
       >

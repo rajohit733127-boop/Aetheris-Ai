@@ -1,4 +1,5 @@
 import React from 'react';
+import orbSrc from '../assets/images/aetheris_siri_orb_1798084293719.jpg';
 
 interface AetherisOrbProps {
   size?: number;
@@ -6,14 +7,13 @@ interface AetherisOrbProps {
   className?: string;
 }
 
-const ORB_SRC = '/src/assets/images/aetheris_siri_orb_1798084293719.jpg';
-
 export const AetherisOrb: React.FC<AetherisOrbProps> = ({
   size = 88,
   active = false,
   className = '',
 }) => {
-  const glowSize = Math.round(size * 1.45);
+  const glowSize = Math.round(size * 1.55);
+  const ringSize = Math.round(size * 1.24);
   const innerSize = Math.round(size);
 
   return (
@@ -28,31 +28,47 @@ export const AetherisOrb: React.FC<AetherisOrbProps> = ({
       <span
         className={`pointer-events-none absolute rounded-full blur-2xl transition-opacity duration-500 ${
           active
-            ? 'opacity-85 dark:opacity-95 scale-110'
-            : 'opacity-45 dark:opacity-75'
+            ? 'opacity-90 dark:opacity-100 scale-115'
+            : 'opacity-50 dark:opacity-80'
         }`}
         style={{
           width: glowSize,
           height: glowSize,
           background:
-            'radial-gradient(circle at 32% 30%, rgba(56, 189, 248, 0.72), rgba(59, 130, 246, 0.56) 42%, rgba(139, 92, 246, 0.45) 70%, transparent 100%)',
+            'radial-gradient(circle at 32% 30%, rgba(56, 189, 248, 0.78), rgba(59, 130, 246, 0.6) 40%, rgba(139, 92, 246, 0.5) 70%, transparent 100%)',
+        }}
+      />
+
+      {/* Orbiting luminous shimmer ring */}
+      <span
+        className="pointer-events-none absolute rounded-full aetheris-orb-ring"
+        style={{
+          width: ringSize,
+          height: ringSize,
+          border: '1px solid transparent',
+          background:
+            'conic-gradient(from 0deg, transparent 0%, rgba(56, 189, 248, 0.7) 18%, rgba(167, 139, 250, 0.55) 32%, transparent 52%, rgba(96, 165, 250, 0.45) 78%, transparent 100%) border-box',
+          WebkitMask:
+            'linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0)',
+          WebkitMaskComposite: 'xor',
+          maskComposite: 'exclude',
         }}
       />
 
       {/* Crisp luminous sphere shell */}
       <div
-        className="relative rounded-full overflow-hidden ring-1 ring-white/30 dark:ring-white/25 shadow-[0_12px_36px_rgba(37,99,235,0.3)] dark:shadow-[0_0_44px_rgba(56,189,248,0.34)] bg-[#061229]"
+        className="relative rounded-full overflow-hidden ring-1 ring-white/35 dark:ring-white/25 shadow-[0_14px_40px_rgba(37,99,235,0.34)] dark:shadow-[0_0_52px_rgba(56,189,248,0.4)] bg-[#061229]"
         style={{ width: innerSize, height: innerSize }}
       >
         <img
-          src={ORB_SRC}
+          src={orbSrc}
           alt="Aetheris AI"
           referrerPolicy="no-referrer"
           draggable={false}
-          className="h-full w-full object-cover scale-[1.52]"
+          className="h-full w-full object-cover scale-[1.59]"
         />
         {/* Subtle glass specular sheen for light/dark depth */}
-        <span className="pointer-events-none absolute inset-0 rounded-full bg-[radial-gradient(circle_at_28%_22%,rgba(255,255,255,0.32),transparent_42%),radial-gradient(circle_at_75%_82%,rgba(124,58,237,0.22),transparent_45%)]" />
+        <span className="pointer-events-none absolute inset-0 rounded-full bg-[radial-gradient(circle_at_28%_22%,rgba(255,255,255,0.36),transparent_42%),radial-gradient(circle_at_75%_82%,rgba(124,58,237,0.24),transparent_45%)]" />
       </div>
     </div>
   );

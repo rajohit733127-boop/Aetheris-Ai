@@ -12,7 +12,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'icon-maskable.svg', 'apple-touch-icon.png'],
+        includeAssets: ['favicon.png', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'aetheris-orb.jpg'],
         manifest: {
           id: '/',
           name: 'Aetheris AI',
@@ -27,19 +27,19 @@ export default defineConfig(() => {
           categories: ['productivity', 'education', 'utilities'],
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: '/icon-192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: '/icon-512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: '/icon-maskable-512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -52,8 +52,8 @@ export default defineConfig(() => {
           clientsClaim: true,
           cleanupOutdatedCaches: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
-          globIgnores: ['**/assets/aistudio/**'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/@vite\//, /^\/src\//],
+          globIgnores: ['**/assets/aistudio/**', 'google*.html'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/@vite\//, /^\/src\//, /^\/google[a-z0-9]+\.html$/i],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

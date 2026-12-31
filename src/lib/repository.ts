@@ -1,19 +1,28 @@
-import { and, desc, eq, gt, ilike, isNotNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, ilike, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import { db, withDbRetry } from '../db/index.ts';
 import {
   conversations,
   folders,
   messages,
   modelConfigs,
+  paymentOrders,
+  paymentSettings,
   uploadedFiles,
   usageLogs,
   userSessions,
   userSettings,
+  userSubscriptions,
   users,
   type AttachmentItem,
   type CitationItem,
 } from '../db/schema.ts';
-import { DEFAULT_MODEL_CONFIGS } from './gemini.ts';
+import {
+  DEFAULT_MODEL_CONFIGS,
+  RETIRED_MODEL_IDS,
+  RETIRED_MODEL_SET,
+  SUBSCRIPTION_PLANS,
+  type SubscriptionPlan,
+} from './gemini.ts';
 
 export function sanitizeUser<T extends { passwordHash?: string | null }>(user: T) {
   const { passwordHash: _passwordHash, ...safe } = user;
@@ -70,7 +79,7 @@ export async function getOrCreateUser(params: {
       const user = rows[0];
       await db
         .insert(userSettings)
-        .values({ userId: user.id })
+        .values({ userId: user.id, defaultModel: 'gemini-3.5-flash-lite' })
         .onConflictDoNothing({ target: userSettings.userId });
 
       return sanitizeUser(user);
@@ -122,7 +131,7 @@ export async function createEmailUser(params: {
         const created = rows[0];
         await tx
           .insert(userSettings)
-          .values({ userId: created.id, theme: 'dark' })
+          .values({ userId: created.id, theme: 'dark', defaultModel: 'gemini-3.5-flash-lite' })
           .onConflictDoNothing({ target: userSettings.userId });
         return sanitizeUser(created);
       });
@@ -216,17 +225,21 @@ export async function getUserSettings(userId: number) {
         .from(userSettings)
         .where(eq(userSettings.userId, userId))
         .limit(1);
-      return (
-        rows[0] ?? {
+      const row = rows[0];
+      if (!row) {
+        return {
           theme: 'dark',
           language: 'en',
-          defaultModel: 'gemini-helium',
+          defaultModel: 'gemini-3.5-flash-lite',
           defaultMode: 'chat',
           systemInstruction: '',
           saveHistory: true,
           streamingEnabled: true,
-        }
-      );
+        };
+      }
+      return RETIRED_MODEL_SET.has(row.defaultModel)
+        ? { ...row, defaultModel: 'gemini-3.5-flash-lite' }
+        : row;
     }, 'getUserSettings');
   } catch (error) {
     wrapDbError('getUserSettings', error);
@@ -254,7 +267,7 @@ export async function upsertUserSettings(
           userId,
           theme,
           language: (input.language || 'en').slice(0, 12),
-          defaultModel: (input.defaultModel || 'gemini-helium').slice(0, 64),
+          defaultModel: (input.defaultModel || 'gemini-3.5-flash-lite').slice(0, 64),
           defaultMode: (input.defaultMode || 'chat').slice(0, 24),
           systemInstruction: (input.systemInstruction || '').slice(0, 2000),
           saveHistory: input.saveHistory ?? true,
@@ -266,7 +279,7 @@ export async function upsertUserSettings(
           set: {
             theme,
             language: (input.language || 'en').slice(0, 12),
-            defaultModel: (input.defaultModel || 'gemini-helium').slice(0, 64),
+            defaultModel: (input.defaultModel || 'gemini-3.5-flash-lite').slice(0, 64),
             defaultMode: (input.defaultMode || 'chat').slice(0, 24),
             systemInstruction: (input.systemInstruction || '').slice(0, 2000),
             saveHistory: input.saveHistory ?? true,
@@ -293,22 +306,28 @@ export async function listModelConfigs() {
     );
     const dbById = new Map(rows.map((r) => [r.modelId, r]));
     const defaultIds = new Set(DEFAULT_MODEL_CONFIGS.map((m) => m.modelId));
-    // Always include every model in DEFAULT_MODEL_CONFIGS, overlaid with DB overrides (enabled, dailyLimit, etc.)
+    // Return active catalog models overlaid with DB overrides (excludes retired helium/hydrogen/neon/carbon)
     const merged = DEFAULT_MODEL_CONFIGS.map((def, idx) => {
       const existing = dbById.get(def.modelId);
-      if (existing) return existing;
+      if (existing) {
+        return {
+          ...existing,
+          displayName: def.displayName,
+          description: def.description,
+          tier: def.tier,
+          requiredPlan: def.requiredPlan,
+          enabled: def.enabled,
+          supportsThinking: existing.supportsThinking || def.supportsThinking,
+          supportsMaps: existing.supportsMaps || def.supportsMaps,
+        };
+      }
       return {
         id: -(idx + 1),
         ...def,
         updatedAt: new Date(),
       };
     });
-    // Also include any custom DB-only models if added later
-    for (const row of rows) {
-      if (!defaultIds.has(row.modelId)) {
-        merged.push(row);
-      }
-    }
+    void defaultIds;
     modelCache = { rows: merged, expiresAt: Date.now() + MODEL_CACHE_TTL_MS };
     return merged;
   } catch (error) {
@@ -433,7 +452,7 @@ export async function createConversation(
           userId,
           folderId: data.folderId ?? null,
           title: (data.title || 'New Conversation').slice(0, 120),
-          model: (data.model || 'gemini-helium').slice(0, 64),
+          model: (data.model || 'gemini-3.5-flash-lite').slice(0, 64),
           mode: (data.mode || 'chat').slice(0, 24),
           systemPrompt: (data.systemPrompt || '').slice(0, 2000),
           messageCount: 0,
@@ -739,9 +758,39 @@ export async function updateMessageEmbedding(messageId: number, embedding: numbe
   }
 }
 
+export async function clearErrorLogs(scope: 'retired' | 'all' = 'retired') {
+  try {
+    return await withDbRetry(async () => {
+      if (scope === 'all') {
+        const deleted = await db
+          .delete(usageLogs)
+          .where(eq(usageLogs.status, 'error'))
+          .returning({ id: usageLogs.id });
+        return deleted.length;
+      }
+      const deleted = await db
+        .delete(usageLogs)
+        .where(
+          and(
+            eq(usageLogs.status, 'error'),
+            inArray(usageLogs.model, [...RETIRED_MODEL_IDS]),
+          ),
+        )
+        .returning({ id: usageLogs.id });
+      return deleted.length;
+    }, 'clearErrorLogs');
+  } catch (error) {
+    wrapDbError('clearErrorLogs', error);
+  }
+}
+
 export async function getAdminOverview() {
   try {
     return await withDbRetry(async () => {
+      const retiredSqlList = sql.join(
+        RETIRED_MODEL_IDS.map((m) => sql`${m}`),
+        sql`, `,
+      );
       const totalsResult = await db.execute<{
         totalUsers: number;
         activeUsers: number;
@@ -751,6 +800,14 @@ export async function getAdminOverview() {
         totalCompletionTokens: number;
         totalRequests: number;
         errorRequests: number;
+        recentRequests72h: number;
+        recentErrors72h: number;
+        activeRequests: number;
+        activeErrorRequests: number;
+        plusSubscribers: number;
+        proSubscribers: number;
+        totalRevenueInr: number;
+        pendingPayments: number;
       }>(sql`
         SELECT
           (SELECT count(*)::int FROM users) AS "totalUsers",
@@ -760,14 +817,23 @@ export async function getAdminOverview() {
           COALESCE((SELECT sum(prompt_tokens)::int FROM usage_logs), 0) AS "totalPromptTokens",
           COALESCE((SELECT sum(completion_tokens)::int FROM usage_logs), 0) AS "totalCompletionTokens",
           (SELECT count(*)::int FROM usage_logs) AS "totalRequests",
-          (SELECT count(*)::int FROM usage_logs WHERE status = 'error') AS "errorRequests"
+          (SELECT count(*)::int FROM usage_logs WHERE status = 'error') AS "errorRequests",
+          (SELECT count(*)::int FROM usage_logs WHERE created_at >= NOW() - INTERVAL '72 hours' AND model NOT IN (${retiredSqlList})) AS "recentRequests72h",
+          (SELECT count(*)::int FROM usage_logs WHERE status = 'error' AND created_at >= NOW() - INTERVAL '72 hours' AND model NOT IN (${retiredSqlList})) AS "recentErrors72h",
+          (SELECT count(*)::int FROM usage_logs WHERE model NOT IN (${retiredSqlList})) AS "activeRequests",
+          (SELECT count(*)::int FROM usage_logs WHERE status = 'error' AND model NOT IN (${retiredSqlList})) AS "activeErrorRequests",
+          (SELECT count(*)::int FROM user_subscriptions WHERE plan = 'plus' AND status = 'active' AND (current_period_end IS NULL OR current_period_end > NOW())) AS "plusSubscribers",
+          (SELECT count(*)::int FROM user_subscriptions WHERE plan = 'pro' AND status = 'active' AND (current_period_end IS NULL OR current_period_end > NOW())) AS "proSubscribers",
+          COALESCE((SELECT sum(amount_inr)::int FROM payment_orders WHERE status = 'paid'), 0) AS "totalRevenueInr",
+          (SELECT count(*)::int FROM payment_orders WHERE status = 'pending_verification') AS "pendingPayments"
       `);
 
-      const [modelBreakdown, recentErrors, userList, configs] = await Promise.all([
+      const [modelBreakdown, recentErrorsRaw, userList, configs] = await Promise.all([
         db
           .select({
             model: usageLogs.model,
             requests: sql<number>`count(*)::int`,
+            errors: sql<number>`count(*) FILTER (WHERE ${usageLogs.status} = 'error')::int`,
             tokens: sql<number>`COALESCE(sum(prompt_tokens + completion_tokens)::int, 0)`,
             avgLatencyMs: sql<number>`COALESCE(round(avg(latency_ms))::int, 0)`,
           })
@@ -805,19 +871,37 @@ export async function getAdminOverview() {
         listModelConfigs(),
       ]);
 
+      const cutoff72h = Date.now() - 72 * 60 * 60 * 1000;
+      const recentErrors = recentErrorsRaw.map((e) => ({
+        ...e,
+        isLegacy:
+          RETIRED_MODEL_SET.has(e.model) ||
+          new Date(e.createdAt).getTime() < cutoff72h,
+      }));
+
       const totals = totalsResult.rows[0];
+      const stats = totals ?? {
+        totalUsers: 0,
+        activeUsers: 0,
+        totalConversations: 0,
+        totalMessages: 0,
+        totalPromptTokens: 0,
+        totalCompletionTokens: 0,
+        totalRequests: 0,
+        errorRequests: 0,
+        recentRequests72h: 0,
+        recentErrors72h: 0,
+        activeRequests: 0,
+        activeErrorRequests: 0,
+      };
+      const archivedErrorRequests = Math.max(0, stats.errorRequests - stats.recentErrors72h);
+
       return {
-        stats: totals ?? {
-          totalUsers: 0,
-          activeUsers: 0,
-          totalConversations: 0,
-          totalMessages: 0,
-          totalPromptTokens: 0,
-          totalCompletionTokens: 0,
-          totalRequests: 0,
-          errorRequests: 0,
+        stats: {
+          ...stats,
+          archivedErrorRequests,
         },
-        modelBreakdown,
+        modelBreakdown: modelBreakdown.filter((m) => !RETIRED_MODEL_SET.has(m.model)),
         recentErrors,
         users: userList,
         modelConfigs: configs,
@@ -847,5 +931,621 @@ export async function adminUpdateUser(
     }, 'adminUpdateUser');
   } catch (error) {
     wrapDbError('adminUpdateUser', error);
+  }
+}
+
+export async function getUserSubscription(userId: number) {
+  try {
+    return await withDbRetry(async () => {
+      const rows = await db
+        .select()
+        .from(userSubscriptions)
+        .where(eq(userSubscriptions.userId, userId))
+        .limit(1);
+      const row = rows[0];
+      if (!row) {
+        return {
+          plan: 'free' as SubscriptionPlan,
+          status: 'active' as const,
+          amountInr: 0,
+          currentPeriodStart: null,
+          currentPeriodEnd: null,
+          paymentMethod: null,
+        };
+      }
+      if (
+        row.plan !== 'free' &&
+        row.status === 'active' &&
+        row.currentPeriodEnd &&
+        row.currentPeriodEnd.getTime() < Date.now()
+      ) {
+        await db
+          .update(userSubscriptions)
+          .set({ plan: 'free', status: 'expired', amountInr: 0, updatedAt: new Date() })
+          .where(eq(userSubscriptions.userId, userId));
+        return {
+          plan: 'free' as SubscriptionPlan,
+          status: 'expired' as const,
+          amountInr: 0,
+          currentPeriodStart: row.currentPeriodStart,
+          currentPeriodEnd: row.currentPeriodEnd,
+          paymentMethod: row.paymentMethod,
+        };
+      }
+      const normalizedPlan: SubscriptionPlan =
+        row.status === 'active' && (row.plan === 'plus' || row.plan === 'pro')
+          ? row.plan
+          : 'free';
+      return {
+        plan: normalizedPlan,
+        status: row.status as 'active' | 'cancelled' | 'expired',
+        amountInr: normalizedPlan === 'free' ? 0 : row.amountInr,
+        currentPeriodStart: row.currentPeriodStart,
+        currentPeriodEnd: row.currentPeriodEnd,
+        paymentMethod: row.paymentMethod,
+      };
+    }, 'getUserSubscription');
+  } catch (error) {
+    console.error('getUserSubscription fallback:', error);
+    return {
+      plan: 'free' as SubscriptionPlan,
+      status: 'active' as const,
+      amountInr: 0,
+      currentPeriodStart: null,
+      currentPeriodEnd: null,
+      paymentMethod: null,
+    };
+  }
+}
+
+export async function createPaymentOrderRecord(params: {
+  orderCode: string;
+  userId: number;
+  plan: 'plus' | 'pro';
+  paymentMethod: string;
+  gateway: 'razorpay' | 'upi_manual' | 'sandbox';
+  gatewayOrderId?: string | null;
+  verificationHash: string;
+  metadata?: Record<string, unknown>;
+}) {
+  try {
+    const serverAmount = SUBSCRIPTION_PLANS[params.plan].priceInr;
+    return await withDbRetry(async () => {
+      const rows = await db
+        .insert(paymentOrders)
+        .values({
+          orderCode: params.orderCode,
+          userId: params.userId,
+          plan: params.plan,
+          amountInr: serverAmount,
+          currency: 'INR',
+          paymentMethod: params.paymentMethod.slice(0, 32),
+          gateway: params.gateway,
+          gatewayOrderId: params.gatewayOrderId ?? null,
+          verificationHash: params.verificationHash,
+          status: 'created',
+          metadata: params.metadata ?? null,
+        })
+        .returning({
+          id: paymentOrders.id,
+          orderCode: paymentOrders.orderCode,
+          plan: paymentOrders.plan,
+          amountInr: paymentOrders.amountInr,
+          currency: paymentOrders.currency,
+          paymentMethod: paymentOrders.paymentMethod,
+          gateway: paymentOrders.gateway,
+          gatewayOrderId: paymentOrders.gatewayOrderId,
+          status: paymentOrders.status,
+          createdAt: paymentOrders.createdAt,
+        });
+      return rows[0];
+    }, 'createPaymentOrderRecord');
+  } catch (error) {
+    wrapDbError('createPaymentOrderRecord', error);
+  }
+}
+
+export async function getPaymentOrderForUser(userId: number, orderCode: string) {
+  try {
+    return await withDbRetry(async () => {
+      const rows = await db
+        .select()
+        .from(paymentOrders)
+        .where(and(eq(paymentOrders.userId, userId), eq(paymentOrders.orderCode, orderCode)))
+        .limit(1);
+      return rows[0] ?? null;
+    }, 'getPaymentOrderForUser');
+  } catch (error) {
+    wrapDbError('getPaymentOrderForUser', error);
+  }
+}
+
+export async function markOrderPaidAndActivateSubscription(params: {
+  orderId: number;
+  userId: number;
+  plan: 'plus' | 'pro';
+  paymentMethod: string;
+  paymentReference: string;
+  gatewayPaymentId?: string | null;
+  receiptNumber: string;
+}) {
+  try {
+    const serverAmount = SUBSCRIPTION_PLANS[params.plan].priceInr;
+    const now = new Date();
+    const periodEnd = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    return await withDbRetry(async () => {
+      return await db.transaction(async (tx) => {
+        const orderRows = await tx
+          .update(paymentOrders)
+          .set({
+            status: 'paid',
+            paymentMethod: params.paymentMethod.slice(0, 32),
+            paymentReference: params.paymentReference.slice(0, 120),
+            gatewayPaymentId: params.gatewayPaymentId ?? null,
+            receiptNumber: params.receiptNumber,
+            paidAt: now,
+          })
+          .where(and(eq(paymentOrders.id, params.orderId), eq(paymentOrders.userId, params.userId)))
+          .returning({
+            id: paymentOrders.id,
+            orderCode: paymentOrders.orderCode,
+            plan: paymentOrders.plan,
+            amountInr: paymentOrders.amountInr,
+            currency: paymentOrders.currency,
+            paymentMethod: paymentOrders.paymentMethod,
+            paymentReference: paymentOrders.paymentReference,
+            gateway: paymentOrders.gateway,
+            receiptNumber: paymentOrders.receiptNumber,
+            status: paymentOrders.status,
+            createdAt: paymentOrders.createdAt,
+            paidAt: paymentOrders.paidAt,
+          });
+
+        const subRows = await tx
+          .insert(userSubscriptions)
+          .values({
+            userId: params.userId,
+            plan: params.plan,
+            status: 'active',
+            amountInr: serverAmount,
+            currentPeriodStart: now,
+            currentPeriodEnd: periodEnd,
+            paymentMethod: params.paymentMethod.slice(0, 32),
+            lastOrderId: params.orderId,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: userSubscriptions.userId,
+            set: {
+              plan: params.plan,
+              status: 'active',
+              amountInr: serverAmount,
+              currentPeriodStart: now,
+              currentPeriodEnd: periodEnd,
+              paymentMethod: params.paymentMethod.slice(0, 32),
+              lastOrderId: params.orderId,
+              updatedAt: now,
+            },
+          })
+          .returning();
+
+        return {
+          order: orderRows[0],
+          subscription: {
+            plan: subRows[0].plan as SubscriptionPlan,
+            status: subRows[0].status as 'active',
+            amountInr: subRows[0].amountInr,
+            currentPeriodStart: subRows[0].currentPeriodStart,
+            currentPeriodEnd: subRows[0].currentPeriodEnd,
+            paymentMethod: subRows[0].paymentMethod,
+          },
+        };
+      });
+    }, 'markOrderPaidAndActivateSubscription');
+  } catch (error) {
+    wrapDbError('markOrderPaidAndActivateSubscription', error);
+  }
+}
+
+export async function cancelUserSubscription(userId: number) {
+  try {
+    return await withDbRetry(async () => {
+      const now = new Date();
+      await db
+        .insert(userSubscriptions)
+        .values({
+          userId,
+          plan: 'free',
+          status: 'cancelled',
+          amountInr: 0,
+          currentPeriodStart: now,
+          currentPeriodEnd: null,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: userSubscriptions.userId,
+          set: {
+            plan: 'free',
+            status: 'cancelled',
+            amountInr: 0,
+            currentPeriodEnd: null,
+            updatedAt: now,
+          },
+        });
+      return {
+        plan: 'free' as SubscriptionPlan,
+        status: 'cancelled' as const,
+        amountInr: 0,
+        currentPeriodStart: now,
+        currentPeriodEnd: null,
+        paymentMethod: null,
+      };
+    }, 'cancelUserSubscription');
+  } catch (error) {
+    wrapDbError('cancelUserSubscription', error);
+  }
+}
+
+export async function listUserPaymentOrders(userId: number) {
+  try {
+    return await withDbRetry(
+      () =>
+        db
+          .select({
+            id: paymentOrders.id,
+            orderCode: paymentOrders.orderCode,
+            plan: paymentOrders.plan,
+            amountInr: paymentOrders.amountInr,
+            currency: paymentOrders.currency,
+            paymentMethod: paymentOrders.paymentMethod,
+            paymentReference: paymentOrders.paymentReference,
+            gateway: paymentOrders.gateway,
+            receiptNumber: paymentOrders.receiptNumber,
+            status: paymentOrders.status,
+            utrNumber: paymentOrders.utrNumber,
+            hasProof: sql<boolean>`(${paymentOrders.proofImageData} IS NOT NULL AND length(${paymentOrders.proofImageData}) > 0)`,
+            submittedAt: paymentOrders.submittedAt,
+            reviewedBy: paymentOrders.reviewedBy,
+            reviewedAt: paymentOrders.reviewedAt,
+            reviewNotes: paymentOrders.reviewNotes,
+            createdAt: paymentOrders.createdAt,
+            paidAt: paymentOrders.paidAt,
+          })
+          .from(paymentOrders)
+          .where(eq(paymentOrders.userId, userId))
+          .orderBy(desc(paymentOrders.createdAt))
+          .limit(30),
+      'listUserPaymentOrders',
+    );
+  } catch (error) {
+    console.error('listUserPaymentOrders fallback:', error);
+    return [];
+  }
+}
+
+export async function getUpiPaymentSettings() {
+  try {
+    return await withDbRetry(async () => {
+      const rows = await db
+        .select()
+        .from(paymentSettings)
+        .where(eq(paymentSettings.key, 'default'))
+        .limit(1);
+      const row = rows[0];
+      if (!row) {
+        return {
+          upiId: '',
+          payeeName: 'Aetheris AI',
+          merchantQrDataUrl: null as string | null,
+          instructions: '',
+          configured: false,
+          updatedBy: null as string | null,
+          updatedAt: null as Date | null,
+        };
+      }
+      return {
+        upiId: row.upiId,
+        payeeName: row.payeeName || 'Aetheris AI',
+        merchantQrDataUrl: row.merchantQrDataUrl ?? null,
+        instructions: row.instructions || '',
+        configured: Boolean(row.upiId.trim() || row.merchantQrDataUrl),
+        updatedBy: row.updatedBy ?? null,
+        updatedAt: row.updatedAt,
+      };
+    }, 'getUpiPaymentSettings');
+  } catch (error) {
+    console.error('getUpiPaymentSettings fallback:', error);
+    return {
+      upiId: '',
+      payeeName: 'Aetheris AI',
+      merchantQrDataUrl: null as string | null,
+      instructions: '',
+      configured: false,
+      updatedBy: null as string | null,
+      updatedAt: null as Date | null,
+    };
+  }
+}
+
+export async function upsertUpiPaymentSettings(params: {
+  upiId: string;
+  payeeName: string;
+  merchantQrDataUrl?: string | null;
+  instructions?: string;
+  updatedBy: string;
+}) {
+  try {
+    const now = new Date();
+    return await withDbRetry(async () => {
+      const rows = await db
+        .insert(paymentSettings)
+        .values({
+          key: 'default',
+          upiId: params.upiId,
+          payeeName: params.payeeName,
+          merchantQrDataUrl: params.merchantQrDataUrl ?? null,
+          instructions: params.instructions ?? '',
+          updatedBy: params.updatedBy,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: paymentSettings.key,
+          set: {
+            upiId: params.upiId,
+            payeeName: params.payeeName,
+            merchantQrDataUrl: params.merchantQrDataUrl ?? null,
+            instructions: params.instructions ?? '',
+            updatedBy: params.updatedBy,
+            updatedAt: now,
+          },
+        })
+        .returning();
+      const row = rows[0];
+      return {
+        upiId: row.upiId,
+        payeeName: row.payeeName,
+        merchantQrDataUrl: row.merchantQrDataUrl ?? null,
+        instructions: row.instructions,
+        configured: Boolean(row.upiId.trim() || row.merchantQrDataUrl),
+        updatedBy: row.updatedBy ?? null,
+        updatedAt: row.updatedAt,
+      };
+    }, 'upsertUpiPaymentSettings');
+  } catch (error) {
+    wrapDbError('upsertUpiPaymentSettings', error);
+  }
+}
+
+export async function submitUpiPaymentProof(params: {
+  orderId: number;
+  userId: number;
+  utrNumber: string;
+  payerUpiId?: string;
+  proofImageData: string;
+}) {
+  try {
+    const now = new Date();
+    return await withDbRetry(async () => {
+      return await db.transaction(async (tx) => {
+        const duplicate = await tx
+          .select({ id: paymentOrders.id, orderCode: paymentOrders.orderCode })
+          .from(paymentOrders)
+          .where(
+            and(
+              eq(paymentOrders.utrNumber, params.utrNumber),
+              ne(paymentOrders.id, params.orderId),
+              inArray(paymentOrders.status, ['pending_verification', 'paid']),
+            ),
+          )
+          .limit(1);
+
+        if (duplicate.length > 0) {
+          const err = new Error(
+            'This 12-digit UTR number has already been submitted for another order. Please check your transaction receipt.',
+          ) as Error & { statusCode?: number };
+          err.statusCode = 409;
+          throw err;
+        }
+
+        const refText = params.payerUpiId
+          ? `UPI · UTR ${params.utrNumber} (${params.payerUpiId})`
+          : `UPI · UTR ${params.utrNumber}`;
+
+        const rows = await tx
+          .update(paymentOrders)
+          .set({
+            status: 'pending_verification',
+            paymentMethod: 'upi',
+            gateway: 'upi_manual',
+            paymentReference: refText.slice(0, 120),
+            utrNumber: params.utrNumber,
+            proofImageData: params.proofImageData,
+            submittedAt: now,
+            reviewNotes: null,
+          })
+          .where(and(eq(paymentOrders.id, params.orderId), eq(paymentOrders.userId, params.userId)))
+          .returning({
+            id: paymentOrders.id,
+            orderCode: paymentOrders.orderCode,
+            plan: paymentOrders.plan,
+            amountInr: paymentOrders.amountInr,
+            currency: paymentOrders.currency,
+            paymentMethod: paymentOrders.paymentMethod,
+            paymentReference: paymentOrders.paymentReference,
+            gateway: paymentOrders.gateway,
+            receiptNumber: paymentOrders.receiptNumber,
+            status: paymentOrders.status,
+            utrNumber: paymentOrders.utrNumber,
+            submittedAt: paymentOrders.submittedAt,
+            reviewedBy: paymentOrders.reviewedBy,
+            reviewedAt: paymentOrders.reviewedAt,
+            reviewNotes: paymentOrders.reviewNotes,
+            createdAt: paymentOrders.createdAt,
+            paidAt: paymentOrders.paidAt,
+          });
+
+        if (!rows[0]) return null;
+        return { ...rows[0], hasProof: true };
+      });
+    }, 'submitUpiPaymentProof');
+  } catch (error) {
+    if (error && typeof error === 'object' && 'statusCode' in error) {
+      throw error;
+    }
+    wrapDbError('submitUpiPaymentProof', error);
+  }
+}
+
+export async function listAdminPaymentOrders(statusFilter?: string, search?: string) {
+  try {
+    return await withDbRetry(async () => {
+      const conditions = [];
+      if (
+        statusFilter &&
+        ['pending_verification', 'paid', 'rejected', 'created'].includes(statusFilter)
+      ) {
+        conditions.push(eq(paymentOrders.status, statusFilter));
+      } else if (!statusFilter || statusFilter === 'all') {
+        // Return all submitted/completed/rejected plus recent orders
+      }
+      const trimmedSearch = (search || '').trim();
+      if (trimmedSearch) {
+        const pattern = `%${trimmedSearch}%`;
+        conditions.push(
+          sql`(${paymentOrders.orderCode} ILIKE ${pattern} OR COALESCE(${paymentOrders.utrNumber}, '') ILIKE ${pattern} OR ${users.email} ILIKE ${pattern} OR COALESCE(${users.displayName}, '') ILIKE ${pattern})`,
+        );
+      }
+
+      const rows = await db
+        .select({
+          id: paymentOrders.id,
+          orderCode: paymentOrders.orderCode,
+          userId: paymentOrders.userId,
+          userEmail: users.email,
+          userName: users.displayName,
+          plan: paymentOrders.plan,
+          amountInr: paymentOrders.amountInr,
+          currency: paymentOrders.currency,
+          paymentMethod: paymentOrders.paymentMethod,
+          paymentReference: paymentOrders.paymentReference,
+          gateway: paymentOrders.gateway,
+          receiptNumber: paymentOrders.receiptNumber,
+          status: paymentOrders.status,
+          utrNumber: paymentOrders.utrNumber,
+          proofImageData: paymentOrders.proofImageData,
+          submittedAt: paymentOrders.submittedAt,
+          reviewedBy: paymentOrders.reviewedBy,
+          reviewedAt: paymentOrders.reviewedAt,
+          reviewNotes: paymentOrders.reviewNotes,
+          createdAt: paymentOrders.createdAt,
+          paidAt: paymentOrders.paidAt,
+        })
+        .from(paymentOrders)
+        .innerJoin(users, eq(paymentOrders.userId, users.id))
+        .where(conditions.length > 0 ? and(...conditions) : undefined)
+        .orderBy(
+          sql`CASE WHEN ${paymentOrders.status} = 'pending_verification' THEN 0 WHEN ${paymentOrders.status} = 'paid' THEN 1 WHEN ${paymentOrders.status} = 'rejected' THEN 2 ELSE 3 END`,
+          desc(sql`COALESCE(${paymentOrders.submittedAt}, ${paymentOrders.createdAt})`),
+        )
+        .limit(100);
+
+      return rows.map((r) => ({
+        ...r,
+        hasProof: Boolean(r.proofImageData),
+      }));
+    }, 'listAdminPaymentOrders');
+  } catch (error) {
+    wrapDbError('listAdminPaymentOrders', error);
+  }
+}
+
+export async function reviewAdminPaymentOrder(params: {
+  orderId: number;
+  decision: 'approve' | 'reject';
+  reviewerEmail: string;
+  reviewNotes?: string;
+  receiptNumber?: string;
+}) {
+  try {
+    const now = new Date();
+    const periodEnd = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    return await withDbRetry(async () => {
+      return await db.transaction(async (tx) => {
+        const existingRows = await tx
+          .select()
+          .from(paymentOrders)
+          .where(eq(paymentOrders.id, params.orderId))
+          .limit(1);
+        const existing = existingRows[0];
+        if (!existing) return null;
+
+        if (existing.status === 'paid' && params.decision === 'approve') {
+          return { order: existing, alreadyProcessed: true };
+        }
+
+        if (params.decision === 'reject') {
+          const updated = await tx
+            .update(paymentOrders)
+            .set({
+              status: 'rejected',
+              reviewedBy: params.reviewerEmail,
+              reviewedAt: now,
+              reviewNotes: (params.reviewNotes || 'Payment could not be verified. Please double-check your UTR and screenshot.').slice(0, 280),
+            })
+            .where(eq(paymentOrders.id, params.orderId))
+            .returning();
+          return { order: updated[0], alreadyProcessed: false };
+        }
+
+        // Approve & atomically activate subscription for 30 days
+        const plan = existing.plan === 'pro' ? 'pro' : 'plus';
+        const serverAmount = SUBSCRIPTION_PLANS[plan].priceInr;
+        const receiptNumber = existing.receiptNumber || params.receiptNumber || `RCP-AETH-${now.getTime()}`;
+
+        const updated = await tx
+          .update(paymentOrders)
+          .set({
+            status: 'paid',
+            receiptNumber,
+            reviewedBy: params.reviewerEmail,
+            reviewedAt: now,
+            reviewNotes: params.reviewNotes ? params.reviewNotes.slice(0, 280) : 'Verified by Administrator',
+            paidAt: existing.paidAt || now,
+          })
+          .where(eq(paymentOrders.id, params.orderId))
+          .returning();
+
+        await tx
+          .insert(userSubscriptions)
+          .values({
+            userId: existing.userId,
+            plan,
+            status: 'active',
+            amountInr: serverAmount,
+            currentPeriodStart: now,
+            currentPeriodEnd: periodEnd,
+            paymentMethod: 'upi',
+            lastOrderId: existing.id,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: userSubscriptions.userId,
+            set: {
+              plan,
+              status: 'active',
+              amountInr: serverAmount,
+              currentPeriodStart: now,
+              currentPeriodEnd: periodEnd,
+              paymentMethod: 'upi',
+              lastOrderId: existing.id,
+              updatedAt: now,
+            },
+          });
+
+        return { order: updated[0], alreadyProcessed: false };
+      });
+    }, 'reviewAdminPaymentOrder');
+  } catch (error) {
+    wrapDbError('reviewAdminPaymentOrder', error);
   }
 }

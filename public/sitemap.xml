@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset
+  xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+  xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"
+>
+  <url>
+    <loc>https://ais-pre-v5fxfm3a3wu4c6hco675ys-58416943397.asia-southeast1.run.app/</loc>
+    <lastmod>2026-12-30</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://ais-pre-v5fxfm3a3wu4c6hco675ys-58416943397.asia-southeast1.run.app/aetheris-banner.jpg</image:loc>
+      <image:title>Aetheris AI – Smart Research, Reasoning &amp; Coding Banner</image:title>
+      <image:caption>Aetheris AI developed by Rohit Roy at PM Shri Jawahar Navodaya Vidyalaya</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://ais-pre-v5fxfm3a3wu4c6hco675ys-58416943397.asia-southeast1.run.app/aetheris-orb.jpg</image:loc>
+      <image:title>Aetheris AI Logo</image:title>
+    </image:image>
+  </url>
+</urlset>

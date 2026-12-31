@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Eye, EyeOff, Loader2, Lock, Mail, User as UserIcon, X } from 'lucide-react';
-import { AetherisOrb } from './AetherisOrb';
+import { AetherisLogo } from './AetherisLogo';
 
 interface AuthModalProps {
   open: boolean;
@@ -123,23 +123,34 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 10 }}
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-            className="relative max-h-[92vh] w-full max-w-[430px] overflow-y-auto rounded-[28px] border border-[#0B1B3B]/10 bg-white/95 p-6 shadow-[0_28px_80px_rgba(0,0,0,0.45)] backdrop-blur-2xl sm:p-7 dark:border-white/[0.12] dark:bg-[#080E20]/94"
+            className="relative max-h-[92dvh] w-full max-w-[430px] overflow-hidden overflow-y-auto overscroll-contain rounded-[26px] border border-[#0B1B3B]/10 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_24px_64px_rgba(0,0,0,0.42)] backdrop-blur-xl dark:border-white/[0.12] dark:bg-[#080E20]/96"
           >
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={busy}
-              aria-label="Close sign-in dialog"
-              className="absolute right-4 top-4 rounded-full border border-[#0B1B3B]/10 p-1.5 text-[#4A5D80] transition-colors hover:bg-[#EDF3FB] dark:border-white/12 dark:text-slate-300 dark:hover:bg-white/10"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="relative h-24 w-full overflow-hidden bg-[#050914]">
+              <img
+                src="/aetheris-banner.jpg"
+                alt="Aetheris AI banner"
+                className="h-full w-full object-cover object-right opacity-90"
+              />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#050914]/90 via-[#050914]/55 to-transparent" />
+              <div className="absolute inset-0 flex items-center px-6">
+                <AetherisLogo size={34} className="[&_span:last-child]:text-white [&_span:last-child]:bg-none" />
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={busy}
+                aria-label="Close sign-in dialog"
+                className="absolute right-3.5 top-3.5 rounded-full border border-white/20 bg-black/35 p-1.5 text-white/90 backdrop-blur-md transition-colors hover:bg-white/20"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
 
+            <div className="p-6 pt-5 sm:p-7 sm:pt-5">
             <div className="flex flex-col items-center text-center">
-              <AetherisOrb size={64} className="mb-4" />
               <h2
                 id="auth-modal-title"
-                className="font-display text-[1.45rem] font-bold tracking-tight text-[#0B1B3B] dark:text-white"
+                className="font-display text-[1.35rem] font-bold tracking-tight text-[#0B1B3B] dark:text-white"
               >
                 {tab === 'signin' ? 'Welcome back' : 'Create your account'}
               </h2>
@@ -360,6 +371,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 Made by Rohit Roy · PM Shri Jawahar Navodaya Vidyalaya, Class VIII
               </span>
             </p>
+            </div>
           </motion.div>
         </motion.div>
       )}

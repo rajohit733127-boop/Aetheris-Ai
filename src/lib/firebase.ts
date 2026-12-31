@@ -23,29 +23,19 @@ for (const scope of WORKSPACE_SCOPES) {
 }
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-// In-memory only cache for Google Workspace OAuth access token (never localStorage/sessionStorage)
+// In-memory only caches (never persisted in localStorage/sessionStorage).
+// Cross-reload email sessions use the server-set HttpOnly cookie.
 let cachedWorkspaceToken: string | null = null;
+let inMemorySessionToken: string | null = null;
 let isSigningIn = false;
 
-// Email/password opaque session token persisted for cross-reload sessions
-const SESSION_STORAGE_KEY = 'aetheris-session-token';
-
-export const getStoredSessionToken = (): string | null => {
-  try {
-    const token = localStorage.getItem(SESSION_STORAGE_KEY);
-    return token && token.startsWith('aeth_') ? token : null;
-  } catch {
-    return null;
-  }
-};
+export const getStoredSessionToken = (): string | null => inMemorySessionToken;
 
 export const setStoredSessionToken = (token: string | null): void => {
+  inMemorySessionToken = token && token.startsWith('aeth_') ? token : null;
+  // Clean up any legacy token previously saved in localStorage
   try {
-    if (token) {
-      localStorage.setItem(SESSION_STORAGE_KEY, token);
-    } else {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
-    }
+    localStorage.removeItem('aetheris-session-token');
   } catch {
     // ignore storage errors
   }
@@ -78,7 +68,6 @@ export const signInWithGoogle = async (): Promise<{
 }> => {
   isSigningIn = true;
   try {
-    // Clear any prior email session token when switching to Google
     setStoredSessionToken(null);
     const result = await signInWithPopup(auth, googleProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
@@ -92,7 +81,8 @@ export const signInWithGoogle = async (): Promise<{
 export const signInWithEmail = async (email: string, password: string) => {
   const res = await fetch('/api/auth/login', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
     body: JSON.stringify({ email, password }),
   });
   const data = await res.json().catch(() => ({}));
@@ -103,8 +93,8 @@ export const signInWithEmail = async (email: string, password: string) => {
     await signOut(auth).catch(() => {});
   }
   cachedWorkspaceToken = null;
-  setStoredSessionToken(data.sessionToken);
-  return data as { user: Record<string, unknown>; settings: Record<string, unknown>; sessionToken: string };
+  setStoredSessionToken(data.sessionToken || null);
+  return data as { user: Record<string, unknown>; settings: Record<string, unknown>; sessionToken?: string };
 };
 
 export const signUpWithEmail = async (
@@ -114,7 +104,8 @@ export const signUpWithEmail = async (
 ) => {
   const res = await fetch('/api/auth/register', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
     body: JSON.stringify({ displayName: name, email, password }),
   });
   const data = await res.json().catch(() => ({}));
@@ -125,19 +116,21 @@ export const signUpWithEmail = async (
     await signOut(auth).catch(() => {});
   }
   cachedWorkspaceToken = null;
-  setStoredSessionToken(data.sessionToken);
-  return data as { user: Record<string, unknown>; settings: Record<string, unknown>; sessionToken: string };
+  setStoredSessionToken(data.sessionToken || null);
+  return data as { user: Record<string, unknown>; settings: Record<string, unknown>; sessionToken?: string };
 };
 
 export const logOutUser = async (): Promise<void> => {
-  const sessionToken = getStoredSessionToken();
-  if (sessionToken) {
-    await fetch('/api/auth/logout', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${sessionToken}` },
-    }).catch(() => {});
-    setStoredSessionToken(null);
+  const headers: Record<string, string> = { 'X-Requested-With': 'fetch' };
+  if (inMemorySessionToken) {
+    headers.Authorization = `Bearer ${inMemorySessionToken}`;
   }
+  await fetch('/api/auth/logout', {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+  }).catch(() => {});
+  setStoredSessionToken(null);
   cachedWorkspaceToken = null;
   if (auth.currentUser) {
     await signOut(auth).catch(() => {});
@@ -147,18 +140,16 @@ export const logOutUser = async (): Promise<void> => {
 export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
   await auth.authStateReady();
   const headers = new Headers(init.headers);
+  headers.set('X-Requested-With', 'fetch');
   const user = auth.currentUser;
   if (user) {
     const token = await user.getIdToken();
     headers.set('Authorization', `Bearer ${token}`);
-  } else {
-    const sessionToken = getStoredSessionToken();
-    if (sessionToken) {
-      headers.set('Authorization', `Bearer ${sessionToken}`);
-    }
+  } else if (inMemorySessionToken) {
+    headers.set('Authorization', `Bearer ${inMemorySessionToken}`);
   }
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  return fetch(input, { ...init, headers });
+  return fetch(input, { ...init, credentials: 'include', headers });
 }

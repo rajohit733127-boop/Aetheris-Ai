@@ -10,10 +10,10 @@ import {
   ChevronDown,
   MessageSquare,
   Settings,
+  Crown,
 } from 'lucide-react';
 import {
   authFetch,
-  getStoredSessionToken,
   getWorkspaceAccessToken,
   logOutUser,
   setStoredSessionToken,
@@ -25,6 +25,7 @@ import {
 import { AetherisLogo } from './components/AetherisLogo';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
+import { PricingView } from './components/PricingView';
 import { SettingsView } from './components/SettingsView';
 import { AdminDashboard } from './components/AdminDashboard';
 import { SemanticSearchModal } from './components/SemanticSearchModal';
@@ -35,6 +36,8 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import {
   CHAT_MODEL_IDS,
+  MODEL_PLAN_MAP,
+  hasPlanAccess,
   type AppUser,
   type AppView,
   type AttachmentItem,
@@ -44,6 +47,7 @@ import {
   type ConversationItem,
   type FolderItem,
   type ModelConfigItem,
+  type SubscriptionInfo,
   type ToastItem,
   type UserSettingsData,
 } from './types/app';
@@ -52,106 +56,112 @@ import { detectImageIntent, type ImageDesignPayload } from './utils/imageEditor'
 
 const FALLBACK_MODELS: ModelConfigItem[] = [
   {
-    modelId: 'gemini-helium',
-    displayName: 'Aetheris Helium',
-    description: 'Balanced everyday intelligence with Web Search and Maps grounding.',
-    tier: 'standard',
+    modelId: 'gemini-3.5-flash-lite',
+    displayName: 'Aetheris Flash Lite',
+    description: 'Fast everyday responses with Reasoning, Coding, Search, Maps, and Design modes.',
+    tier: 'fast',
     enabled: true,
-    dailyLimit: 1000,
-    supportsThinking: false,
+    dailyLimit: 2000,
+    supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
     supportsMaps: true,
   },
   {
-    modelId: 'gemini-3.5-flash-lite',
-    displayName: 'Aetheris Flash Lite',
-    description: 'Ultra low-latency responses for quick drafts and rapid Q&A.',
-    tier: 'fast',
-    enabled: true,
-    dailyLimit: 2000,
-    supportsThinking: false,
-    supportsVision: true,
-    supportsSearch: true,
-    supportsMaps: false,
-  },
-  {
-    modelId: 'gemini-3.5-flash',
-    displayName: 'Gemini 3.5 Flash',
-    description: 'Strong free-tier model for reasoning, coding, research, and general tasks.',
+    modelId: 'gemini-3-flash-preview',
+    displayName: 'Aetheris 3 Flash',
+    description: 'Fast, reliable reasoning model for coding, study, and analysis.',
     tier: 'standard',
     enabled: true,
     dailyLimit: 1500,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
-    supportsMaps: false,
+    supportsMaps: true,
   },
   {
     modelId: 'gemini-3.1-flash-lite',
-    displayName: 'Gemini 3.1 Flash Lite (Classic)',
-    description: 'Reliable previous-generation lightweight model for fast everyday answers.',
+    displayName: 'Aetheris 3.1 Flash Lite',
+    description: 'Ultra-fast lightweight model for instant Q&A and everyday drafts.',
     tier: 'fast',
     enabled: true,
     dailyLimit: 2000,
-    supportsThinking: false,
+    supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
     supportsMaps: false,
+  },
+  {
+    modelId: 'gemini-3.5-flash',
+    displayName: 'Aetheris 3.5 Flash',
+    description: 'General-purpose model (auto-switches to Aetheris 3 Flash if busy).',
+    tier: 'standard',
+    requiredPlan: 'free',
+    enabled: true,
+    dailyLimit: 1500,
+    supportsThinking: true,
+    supportsVision: true,
+    supportsSearch: true,
+    supportsMaps: true,
+  },
+  {
+    modelId: 'gemini-helium',
+    displayName: 'Aetheris Helium',
+    description: 'Plus model — crisp multimodal reasoning, writing, and everyday speed.',
+    tier: 'paid',
+    requiredPlan: 'plus',
+    enabled: true,
+    dailyLimit: 2500,
+    supportsThinking: true,
+    supportsVision: true,
+    supportsSearch: true,
+    supportsMaps: true,
   },
   {
     modelId: 'gemini-4-hydrogen',
     displayName: 'Aetheris Hydrogen',
-    description: 'Fast next-gen Gemini 4 model balancing speed, coding, and reasoning.',
-    tier: 'standard',
+    description: 'Plus model — deep multi-step problem solving, study, and research synthesis.',
+    tier: 'paid',
+    requiredPlan: 'plus',
     enabled: true,
-    dailyLimit: 1000,
+    dailyLimit: 2500,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
-    supportsMaps: false,
+    supportsMaps: true,
+  },
+  {
+    modelId: 'gemini-4-carbon',
+    displayName: 'Aetheris Carbon',
+    description: 'Pro model — maximum reasoning depth for debugging, math, proofs, and architecture.',
+    tier: 'paid',
+    requiredPlan: 'pro',
+    enabled: true,
+    dailyLimit: 5000,
+    supportsThinking: true,
+    supportsVision: true,
+    supportsSearch: true,
+    supportsMaps: true,
   },
   {
     modelId: 'gemini-4-neon',
     displayName: 'Aetheris Neon',
-    description: 'Complex engineering, coding, math, and multi-step analysis (auto-routes cleanly on Free Tier).',
-    tier: 'standard',
+    description: 'Pro flagship model — complex coding, STEM, analysis, and multi-turn engineering.',
+    tier: 'paid',
+    requiredPlan: 'pro',
     enabled: true,
-    dailyLimit: 400,
+    dailyLimit: 5000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
-    supportsMaps: false,
-  },
-  {
-    modelId: 'gemini-4-argon',
-    displayName: 'Aetheris Argon (Reasoning)',
-    description: 'Balanced long-horizon reasoning for architecture and synthesis (auto-routes cleanly on Free Tier).',
-    tier: 'standard',
-    enabled: true,
-    dailyLimit: 300,
-    supportsThinking: true,
-    supportsVision: true,
-    supportsSearch: true,
-    supportsMaps: false,
-  },
-  {
-    modelId: 'gemini-4-carbon',
-    displayName: 'Aetheris Carbon (Thinking)',
-    description: 'Maximum deep reasoning with High Thinking enabled (auto-routes cleanly on Free Tier).',
-    tier: 'standard',
-    enabled: true,
-    dailyLimit: 250,
-    supportsThinking: true,
-    supportsVision: true,
-    supportsSearch: true,
-    supportsMaps: false,
+    supportsMaps: true,
   },
   {
     modelId: 'deep-research-preview-04-2026',
-    displayName: 'Deep Research Agent',
+    displayName: 'Aetheris Deep Research Agent',
     description: 'Fast, interactive multi-step web research with live progress and cited findings.',
     tier: 'paid',
+    requiredPlan: 'plus',
     enabled: true,
     dailyLimit: 100,
     supportsThinking: true,
@@ -161,9 +171,10 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
   },
   {
     modelId: 'deep-research-max-preview-04-2026',
-    displayName: 'Deep Research Max Agent',
+    displayName: 'Aetheris Deep Research Max Agent',
     description: 'Maximum exhaustiveness autonomous research agent for deep technical briefs.',
     tier: 'paid',
+    requiredPlan: 'pro',
     enabled: true,
     dailyLimit: 60,
     supportsThinking: true,
@@ -176,7 +187,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
 const DEFAULT_SETTINGS: UserSettingsData = {
   theme: 'dark',
   language: 'en',
-  defaultModel: 'gemini-helium',
+  defaultModel: 'gemini-3.5-flash-lite',
   defaultMode: 'chat',
   systemInstruction: '',
   saveHistory: true,
@@ -197,10 +208,17 @@ export default function App() {
   const [activeView, setActiveView] = useState<AppView>('chat');
 
   const [models, setModels] = useState<ModelConfigItem[]>(FALLBACK_MODELS);
-  const [selectedModel, setSelectedModel] = useState('gemini-helium');
+  const [selectedModel, setSelectedModel] = useState('gemini-3.5-flash-lite');
   const [selectedMode, setSelectedMode] = useState<ChatMode>('chat');
 
   const [user, setUser] = useState<AppUser | null>(null);
+  const [subscription, setSubscription] = useState<SubscriptionInfo>({
+    plan: 'free',
+    status: 'active',
+    amountInr: 0,
+    gatewayMode: 'sandbox',
+  });
+  const [preselectedBillingPlan, setPreselectedBillingPlan] = useState<'plus' | 'pro' | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
@@ -293,11 +311,16 @@ export default function App() {
       if (meRes.ok) {
         const me = await meRes.json();
         if (me.user) setUser(me.user);
+        if (me.subscription) setSubscription(me.subscription);
         if (me.settings) {
+          const rawDefaultModel = me.settings.defaultModel || 'gemini-3.5-flash-lite';
+          const safeDefaultModel = (CHAT_MODEL_IDS as readonly string[]).includes(rawDefaultModel)
+            ? rawDefaultModel
+            : 'gemini-3.5-flash-lite';
           const nextSettings: UserSettingsData = {
             theme: me.settings.theme === 'dark' ? 'dark' : 'light',
             language: me.settings.language || 'en',
-            defaultModel: me.settings.defaultModel || 'gemini-helium',
+            defaultModel: safeDefaultModel,
             defaultMode: (me.settings.defaultMode || 'chat') as ChatMode,
             systemInstruction: me.settings.systemInstruction || '',
             saveHistory: me.settings.saveHistory ?? true,
@@ -328,30 +351,35 @@ export default function App() {
         setIsAuthenticated(true);
         void loadUserWorkspace();
       } else {
-        const storedToken = getStoredSessionToken();
-        if (storedToken) {
-          // Verify existing email/password session against PostgreSQL
-          authFetch('/api/me')
-            .then(async (res) => {
-              if (res.ok) {
-                setIsAuthenticated(true);
-                await loadUserWorkspace();
-              } else {
-                setStoredSessionToken(null);
-                setIsAuthenticated(false);
-                setUser(null);
-              }
-            })
-            .catch(() => {
+        // Check HttpOnly email session cookie via 200-status probe (no 401 console noise for guests)
+        authFetch('/api/auth/session')
+          .then(async (res) => {
+            if (!res.ok) return { authenticated: false };
+            return (await res.json()) as { authenticated?: boolean };
+          })
+          .then(async (session) => {
+            if (session.authenticated) {
+              setIsAuthenticated(true);
+              await loadUserWorkspace();
+            } else {
+              setStoredSessionToken(null);
               setIsAuthenticated(false);
               setUser(null);
-            });
-        } else {
-          setIsAuthenticated(false);
-          setUser(null);
-          setConversations([]);
-          setFolders([]);
-        }
+              setSubscription({
+                plan: 'free',
+                status: 'active',
+                amountInr: 0,
+                gatewayMode: 'sandbox',
+              });
+              setSelectedModel('gemini-3.5-flash-lite');
+              setConversations([]);
+              setFolders([]);
+            }
+          })
+          .catch(() => {
+            setIsAuthenticated(false);
+            setUser(null);
+          });
       }
     });
     return unsub;
@@ -417,6 +445,14 @@ export default function App() {
     await logOutUser();
     setIsAuthenticated(false);
     setUser(null);
+    setSubscription({
+      plan: 'free',
+      status: 'active',
+      amountInr: 0,
+      gatewayMode: 'sandbox',
+    });
+    setSelectedModel('gemini-3.5-flash-lite');
+    setPreselectedBillingPlan(null);
     setConversations([]);
     setFolders([]);
     setActiveConversationId(null);
@@ -446,7 +482,12 @@ export default function App() {
       setActiveConversationId(data.conversation.id);
       setActiveConversationTitle(data.conversation.title);
       setActiveIsSaved(Boolean(data.conversation.isSaved));
-      setSelectedModel(data.conversation.model || 'gemini-helium');
+      const convModel = data.conversation.model || 'gemini-3.5-flash-lite';
+      setSelectedModel(
+        (CHAT_MODEL_IDS as readonly string[]).includes(convModel)
+          ? convModel
+          : 'gemini-3.5-flash-lite',
+      );
       setSelectedMode((data.conversation.mode || 'chat') as ChatMode);
       setMessages(Array.isArray(data.messages) ? data.messages : []);
       setActiveView('chat');
@@ -559,7 +600,7 @@ export default function App() {
                     (data.action === 'edit_photo'
                       ? 'Here is your redesigned image. Click **Adjust** to fine-tune sliders, text, or export as PNG/JPG.'
                       : 'Here is your generated vector graphic. Export it as **SVG** or **PNG (2x)** below.'),
-                  model: data.model || 'gemini-helium',
+                  model: data.model || 'gemini-3.5-flash-lite',
                   mode: 'image',
                   imageDesign: design,
                 }
@@ -610,6 +651,17 @@ export default function App() {
 
       if (!res.ok || !res.body) {
         const errJson = await res.json().catch(() => ({}));
+        if (res.status === 403 && errJson.upgradeRequired) {
+          const reqPlan = errJson.requiredPlan === 'pro' ? 'pro' : 'plus';
+          setPreselectedBillingPlan(reqPlan);
+          setActiveView('billing');
+          notify(
+            errJson.error || `Upgrade to Aetheris ${reqPlan === 'pro' ? 'Pro (₹450/mo)' : 'Plus (₹150/mo)'} to use this model.`,
+            'info',
+          );
+          setMessages((prev) => prev.filter((m) => m.id !== asstId));
+          return;
+        }
         throw new Error(errJson.error || `Request failed (${res.status})`);
       }
 
@@ -907,11 +959,35 @@ export default function App() {
   const chatModels = models.filter(
     (m) => m.enabled && (CHAT_MODEL_IDS as readonly string[]).includes(m.modelId),
   );
+  const freeModels = chatModels.filter((m) => (m.requiredPlan || MODEL_PLAN_MAP[m.modelId] || 'free') === 'free');
+  const plusModels = chatModels.filter((m) => (m.requiredPlan || MODEL_PLAN_MAP[m.modelId]) === 'plus');
+  const proModels = chatModels.filter((m) => (m.requiredPlan || MODEL_PLAN_MAP[m.modelId]) === 'pro');
   const activeModelObj = models.find((m) => m.modelId === selectedModel);
+
+  const handleModelSelectionChange = (modelId: string) => {
+    const required = MODEL_PLAN_MAP[modelId] || 'free';
+    if (!hasPlanAccess(subscription.plan, required)) {
+      const targetPlan = required === 'pro' ? 'pro' : 'plus';
+      setPreselectedBillingPlan(targetPlan);
+      setActiveView('billing');
+      const modelName = models.find((m) => m.modelId === modelId)?.displayName || modelId;
+      notify(
+        `${modelName} requires Aetheris ${targetPlan === 'pro' ? 'Pro (₹450/mo)' : 'Plus (₹150/mo)'}.`,
+        'info',
+      );
+      return;
+    }
+    setSelectedModel(modelId);
+  };
+
+  const isInsecureExternalOrigin =
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'http:' &&
+    !/^(localhost|127\.0\.0\.1|0\.0\.0\.0)$/i.test(window.location.hostname);
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex h-screen w-screen overflow-hidden bg-[#EBF1FA] text-[#0B1B3B] dark:bg-[#040712] dark:text-[#EEF3FF]">
+      <div className="flex h-[100dvh] w-full overflow-hidden bg-[#EBF1FA] text-[#0B1B3B] dark:bg-[#040712] dark:text-[#EEF3FF]">
         <Sidebar
           collapsed={sidebarCollapsed}
           mobileOpen={mobileMenuOpen}
@@ -920,6 +996,7 @@ export default function App() {
           folders={folders}
           activeConversationId={activeConversationId}
           user={user}
+          subscriptionPlan={subscription.plan}
           isAuthenticated={isAuthenticated}
           onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
           onCloseMobile={() => setMobileMenuOpen(false)}
@@ -938,17 +1015,28 @@ export default function App() {
           onLogout={() => void handleLogout()}
         />
 
-        <div className="relative flex min-w-0 flex-1 flex-col aetheris-stage-aurora lg:my-2.5 lg:mr-2.5 lg:rounded-[28px] lg:border lg:border-[#0B1B3B]/10 lg:shadow-[0_20px_56px_rgba(11,27,59,0.08)] lg:overflow-hidden lg:dark:border-white/[0.08] lg:dark:shadow-[0_28px_80px_rgba(0,0,0,0.55)]">
+        <div className="relative flex min-w-0 flex-1 flex-col aetheris-stage-aurora lg:my-2 lg:mr-2 lg:rounded-[26px] lg:border lg:border-[#0B1B3B]/10 lg:shadow-[0_18px_48px_rgba(11,27,59,0.08)] lg:overflow-hidden lg:dark:border-white/[0.08] lg:dark:shadow-[0_24px_68px_rgba(0,0,0,0.52)]">
+          {isInsecureExternalOrigin && (
+            <div className="z-20 flex items-center justify-between gap-2 bg-amber-500 px-3 py-1.5 text-[11px] font-semibold text-[#050914]">
+              <span>You are viewing an unencrypted HTTP link. Switch to HTTPS for secure payments &amp; camera scanning.</span>
+              <a
+                href={`https://${window.location.host}${window.location.pathname}${window.location.search}${window.location.hash}`}
+                className="shrink-0 rounded-lg bg-[#050914] px-2.5 py-1 text-[10.5px] font-bold text-white"
+              >
+                Use HTTPS
+              </a>
+            </div>
+          )}
           {/* Floating minimal stage top bar */}
-          <header className="relative z-10 flex h-14 shrink-0 items-center justify-between gap-3 px-4 md:px-6 lg:h-16">
-            <div className="flex items-center gap-2.5 min-w-0">
+          <header className="relative z-10 flex h-12 shrink-0 items-center justify-between gap-1.5 px-2.5 pt-[env(safe-area-inset-top)] sm:h-13 sm:gap-2.5 sm:px-4 md:px-5 lg:h-14">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
                 aria-label="Open navigation menu"
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-[#0B1B3B]/10 bg-white/75 text-[#0B1B3B] backdrop-blur-md transition-colors hover:bg-white lg:hidden dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:bg-white/[0.1]"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#0B1B3B]/10 bg-white/75 text-[#0B1B3B] backdrop-blur-md transition-colors hover:bg-white sm:h-9 sm:w-9 lg:hidden dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:bg-white/[0.1]"
               >
-                <Menu className="h-4.5 w-4.5" />
+                <Menu className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
               </button>
               {sidebarCollapsed && (
                 <button
@@ -962,42 +1050,101 @@ export default function App() {
               )}
 
               {activeView === 'chat' ? (
-                <div className="relative inline-flex items-center">
-                  <label htmlFor="header-model-select" className="sr-only">
-                    Active AI model
-                  </label>
-                  <select
-                    id="header-model-select"
-                    value={selectedModel}
-                    onChange={(e) => setSelectedModel(e.target.value)}
-                    className="h-9 max-w-[260px] appearance-none truncate rounded-full border border-[#0B1B3B]/10 bg-white/80 pl-3.5 pr-8 font-display text-[13px] font-semibold text-[#0B1B3B] backdrop-blur-md transition-colors hover:bg-white focus:border-[#2563EB] focus:outline-none dark:border-white/12 dark:bg-white/[0.07] dark:text-white dark:hover:bg-white/[0.11]"
-                  >
-                    {(chatModels.length > 0 ? chatModels : models).map((m) => (
-                      <option
-                        key={m.modelId}
-                        value={m.modelId}
-                        className="bg-white text-[#0B1B3B] dark:bg-[#0D1528] dark:text-white"
-                      >
-                        {m.displayName}
-                      </option>
-                    ))}
+                <div className="flex min-w-0 items-center gap-2">
+                  <div className={sidebarCollapsed ? 'inline-flex shrink-0' : 'inline-flex shrink-0 lg:hidden'}>
+                    <AetherisLogo size={22} showText={false} />
+                  </div>
+                  <div className="relative inline-flex min-w-0 items-center">
+                    <label htmlFor="header-model-select" className="sr-only">
+                      Active AI model
+                    </label>
+                    <select
+                      id="header-model-select"
+                      value={selectedModel}
+                      onChange={(e) => handleModelSelectionChange(e.target.value)}
+                      className="h-8 max-w-[146px] appearance-none truncate rounded-full border border-[#0B1B3B]/10 bg-white/80 pl-2.5 pr-6 font-display text-[12px] font-semibold text-[#0B1B3B] backdrop-blur-md transition-colors hover:bg-white focus:border-[#2563EB] focus:outline-none sm:h-9 sm:max-w-[260px] sm:pl-3.5 sm:pr-8 sm:text-[13px] dark:border-white/12 dark:bg-white/[0.07] dark:text-white dark:hover:bg-white/[0.11]"
+                    >
+                    <optgroup label="Free Models" className="bg-white text-[#0B1B3B] dark:bg-[#0D1528] dark:text-slate-300">
+                      {freeModels.map((m) => (
+                        <option
+                          key={m.modelId}
+                          value={m.modelId}
+                          className="bg-white text-[#0B1B3B] dark:bg-[#0D1528] dark:text-white"
+                        >
+                          {m.displayName}
+                        </option>
+                      ))}
+                    </optgroup>
+                    {plusModels.length > 0 && (
+                      <optgroup label="Plus Models (₹150/mo)" className="bg-white text-[#0B1B3B] dark:bg-[#0D1528] dark:text-sky-300">
+                        {plusModels.map((m) => {
+                          const unlocked = hasPlanAccess(subscription.plan, 'plus');
+                          return (
+                            <option
+                              key={m.modelId}
+                              value={m.modelId}
+                              className="bg-white text-[#0B1B3B] dark:bg-[#0D1528] dark:text-white"
+                            >
+                              {unlocked ? `${m.displayName} · Plus` : `🔒 ${m.displayName} (Plus ₹150)`}
+                            </option>
+                          );
+                        })}
+                      </optgroup>
+                    )}
+                    {proModels.length > 0 && (
+                      <optgroup label="Pro Models (₹450/mo)" className="bg-white text-[#0B1B3B] dark:bg-[#0D1528] dark:text-indigo-300">
+                        {proModels.map((m) => {
+                          const unlocked = hasPlanAccess(subscription.plan, 'pro');
+                          return (
+                            <option
+                              key={m.modelId}
+                              value={m.modelId}
+                              className="bg-white text-[#0B1B3B] dark:bg-[#0D1528] dark:text-white"
+                            >
+                              {unlocked ? `${m.displayName} · Pro` : `🔒 ${m.displayName} (Pro ₹450)`}
+                            </option>
+                          );
+                        })}
+                      </optgroup>
+                    )}
                   </select>
-                  <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[#4A5D80] dark:text-slate-300" />
+                  <ChevronDown className="pointer-events-none absolute right-2 h-3 w-3 text-[#4A5D80] sm:right-2.5 sm:h-3.5 sm:w-3.5 dark:text-slate-300" />
+                  </div>
                 </div>
               ) : (
                 <div className="flex items-center gap-2 min-w-0">
                   <div className="lg:hidden">
-                    <AetherisLogo size={22} showText={false} />
+                    <AetherisLogo size={20} showText={false} />
                   </div>
-                  <span className="truncate font-display text-sm font-semibold text-[#0B1B3B] dark:text-white">
-                    {activeView === 'settings' ? 'Settings' : 'Admin Dashboard'}
+                  <span className="truncate font-display text-[13px] font-semibold text-[#0B1B3B] sm:text-sm dark:text-white">
+                    {activeView === 'settings'
+                      ? 'Settings'
+                      : activeView === 'billing'
+                      ? 'Plans & Billing'
+                      : 'Admin Dashboard'}
                   </span>
                 </div>
               )}
-              <span className="sr-only">{activeModelObj?.displayName || 'Aetheris Helium'}</span>
+              <span className="sr-only">{activeModelObj?.displayName || 'Aetheris Flash Lite'}</span>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+              {activeView !== 'billing' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreselectedBillingPlan(null);
+                    setActiveView('billing');
+                  }}
+                  aria-label="Plans and upgrade"
+                  className="inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-500/12 text-xs font-semibold text-amber-800 backdrop-blur-md transition-colors hover:bg-amber-500/20 whitespace-nowrap shrink-0 sm:h-9 sm:w-auto sm:px-3 dark:border-amber-300/25 dark:bg-amber-400/12 dark:text-amber-200 dark:hover:bg-amber-400/20"
+                >
+                  <Crown className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">
+                    {subscription.plan === 'free' ? 'Upgrade' : subscription.plan.toUpperCase()}
+                  </span>
+                </button>
+              )}
               <PWAInstallButton variant="header" />
               <button
                 type="button"
@@ -1017,15 +1164,15 @@ export default function App() {
                   })
                 }
                 aria-label={settings.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#0B1B3B]/10 bg-white/75 text-[#4A5D80] backdrop-blur-md transition-colors hover:bg-white hover:text-[#0B1B3B] dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:bg-white/[0.12] dark:hover:text-white"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#0B1B3B]/10 bg-white/75 text-[#4A5D80] backdrop-blur-md transition-colors hover:bg-white hover:text-[#0B1B3B] sm:h-9 sm:w-9 dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:bg-white/[0.12] dark:hover:text-white"
               >
-                {settings.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                {settings.theme === 'dark' ? <Sun className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> : <Moon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
               </button>
               <button
                 type="button"
                 onClick={handleNewChat}
                 aria-label="New Chat"
-                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#2563EB]/20 bg-[#2563EB]/10 px-3.5 text-xs font-semibold text-[#1D4ED8] backdrop-blur-md transition-all hover:bg-[#2563EB]/18 whitespace-nowrap shrink-0 dark:border-blue-400/25 dark:bg-blue-500/18 dark:text-blue-200 dark:hover:bg-blue-500/28"
+                className="inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-full border border-[#2563EB]/20 bg-[#2563EB]/10 text-xs font-semibold text-[#1D4ED8] backdrop-blur-md transition-all hover:bg-[#2563EB]/18 whitespace-nowrap shrink-0 sm:h-9 sm:w-auto sm:px-3.5 dark:border-blue-400/25 dark:bg-blue-500/18 dark:text-blue-200 dark:hover:bg-blue-500/28"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">New Chat</span>
@@ -1033,16 +1180,16 @@ export default function App() {
             </div>
           </header>
 
-          {/* Main Content Viewport with smooth view transition */}
-          <main className="min-h-0 flex-1 overflow-hidden pb-[78px] lg:pb-0">
+          {/* Main Content Viewport with smooth GPU-composited view transition */}
+          <main className="min-h-0 flex-1 overflow-hidden pb-[calc(58px+env(safe-area-inset-bottom))] lg:pb-0">
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeView}
-                initial={{ opacity: 0, y: 6 }}
+                initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="h-full w-full"
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                className="h-full w-full will-change-transform"
               >
                 {activeView === 'chat' && (
                   <ChatView
@@ -1055,7 +1202,7 @@ export default function App() {
                     models={models}
                     isStreaming={isStreaming}
                     streamingThinking={streamingThinking}
-                    onSelectModel={setSelectedModel}
+                    onSelectModel={handleModelSelectionChange}
                     onSelectMode={setSelectedMode}
                     onSendMessage={(text, atts, editIdx) => void handleSendMessage(text, atts, editIdx)}
                     onStopStreaming={() => abortRef.current?.abort()}
@@ -1063,6 +1210,30 @@ export default function App() {
                     onToggleSave={() => void handleToggleSave()}
                     onExportDoc={handleExportDoc}
                     onExportSlides={handleExportSlides}
+                    onNotify={notify}
+                  />
+                )}
+
+                {activeView === 'billing' && (
+                  <PricingView
+                    isAuthenticated={isAuthenticated}
+                    userEmail={user?.email}
+                    subscription={subscription}
+                    preselectedPlan={preselectedBillingPlan}
+                    onSubscriptionUpdated={(nextSub) => {
+                      setSubscription(nextSub);
+                      if (!hasPlanAccess(nextSub.plan, MODEL_PLAN_MAP[selectedModel] || 'free')) {
+                        setSelectedModel('gemini-3.5-flash-lite');
+                      }
+                    }}
+                    onStartChatWithModel={(modelId) => {
+                      setSelectedModel(modelId);
+                      setActiveView('chat');
+                    }}
+                    onOpenAuth={(notice) => {
+                      setAuthNotice(notice || null);
+                      setAuthModalOpen(true);
+                    }}
                     onNotify={notify}
                   />
                 )}
@@ -1097,12 +1268,13 @@ export default function App() {
           {/* iOS-style floating frosted bottom navigation bar (mobile only) */}
           <nav
             aria-label="Mobile navigation"
-            className="aetheris-mobile-dock fixed bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full p-1.5 lg:hidden"
+            className="aetheris-mobile-dock fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-full p-1 lg:hidden"
           >
             {(
               [
-                { id: 'chat', label: 'Chat', icon: <MessageSquare className="h-4 w-4 shrink-0" /> },
-                { id: 'settings', label: 'Settings', icon: <Settings className="h-4 w-4 shrink-0" /> },
+                { id: 'chat', label: 'Chat', icon: <MessageSquare className="h-3.5 w-3.5 shrink-0" /> },
+                { id: 'billing', label: 'Plans', icon: <Crown className="h-3.5 w-3.5 shrink-0" /> },
+                { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5 shrink-0" /> },
               ] as Array<{ id: AppView; label: string; icon: React.ReactNode }>
             ).map((item) => {
               const isActive = activeView === item.id;
@@ -1112,10 +1284,10 @@ export default function App() {
                   type="button"
                   onClick={() => setActiveView(item.id)}
                   aria-label={item.label}
-                  className={`relative inline-flex h-10 items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`relative inline-flex h-9 items-center justify-center gap-1.5 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     isActive
-                      ? 'px-4 text-white'
-                      : 'w-10 text-[#4A5D80] hover:bg-[#EAF1FC] hover:text-[#0B1B3B] dark:text-slate-300 dark:hover:bg-white/[0.08] dark:hover:text-white'
+                      ? 'px-3.5 text-white'
+                      : 'w-9 text-[#4A5D80] hover:bg-[#EAF1FC] hover:text-[#0B1B3B] dark:text-slate-300 dark:hover:bg-white/[0.08] dark:hover:text-white'
                   }`}
                 >
                   {isActive && (

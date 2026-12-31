@@ -87,7 +87,7 @@ export const conversations = pgTable(
       onDelete: 'set null',
     }),
     title: text('title').notNull().default('New Conversation'),
-    model: text('model').notNull().default('gemini-helium'),
+    model: text('model').notNull().default('gemini-3.5-flash-lite'),
     mode: text('mode').notNull().default('chat'),
     isSaved: boolean('is_saved').notNull().default(false),
     messageCount: integer('message_count').notNull().default(0),
@@ -160,7 +160,7 @@ export const userSettings = pgTable('user_settings', {
     .unique(),
   theme: text('theme').notNull().default('dark'),
   language: text('language').notNull().default('en'),
-  defaultModel: text('default_model').notNull().default('gemini-helium'),
+  defaultModel: text('default_model').notNull().default('gemini-3.5-flash-lite'),
   defaultMode: text('default_mode').notNull().default('chat'),
   systemInstruction: text('system_instruction').notNull().default(''),
   saveHistory: boolean('save_history').notNull().default(true),
@@ -207,12 +207,83 @@ export const usageLogs = pgTable(
   ],
 );
 
+export const userSubscriptions = pgTable(
+  'user_subscriptions',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull()
+      .unique(),
+    plan: text('plan').notNull().default('free'),
+    status: text('status').notNull().default('active'),
+    amountInr: integer('amount_inr').notNull().default(0),
+    currentPeriodStart: timestamp('current_period_start').defaultNow().notNull(),
+    currentPeriodEnd: timestamp('current_period_end'),
+    paymentMethod: text('payment_method'),
+    lastOrderId: integer('last_order_id'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('user_subscriptions_plan_idx').on(table.plan, table.status),
+  ],
+);
+
+export const paymentSettings = pgTable('payment_settings', {
+  id: serial('id').primaryKey(),
+  key: text('key').notNull().unique().default('default'),
+  upiId: text('upi_id').notNull().default(''),
+  payeeName: text('payee_name').notNull().default('Aetheris AI'),
+  merchantQrDataUrl: text('merchant_qr_data_url'),
+  instructions: text('instructions').notNull().default(''),
+  updatedBy: text('updated_by'),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const paymentOrders = pgTable(
+  'payment_orders',
+  {
+    id: serial('id').primaryKey(),
+    orderCode: text('order_code').notNull().unique(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    plan: text('plan').notNull(),
+    amountInr: integer('amount_inr').notNull(),
+    currency: text('currency').notNull().default('INR'),
+    paymentMethod: text('payment_method').notNull(),
+    paymentReference: text('payment_reference'),
+    gateway: text('gateway').notNull().default('upi_manual'),
+    gatewayOrderId: text('gateway_order_id'),
+    gatewayPaymentId: text('gateway_payment_id'),
+    verificationHash: text('verification_hash'),
+    receiptNumber: text('receipt_number'),
+    status: text('status').notNull().default('created'),
+    utrNumber: text('utr_number'),
+    proofImageData: text('proof_image_data'),
+    submittedAt: timestamp('submitted_at'),
+    reviewedBy: text('reviewed_by'),
+    reviewedAt: timestamp('reviewed_at'),
+    reviewNotes: text('review_notes'),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    paidAt: timestamp('paid_at'),
+  },
+  (table) => [
+    index('payment_orders_user_created_idx').on(table.userId, table.createdAt),
+    index('payment_orders_status_idx').on(table.status),
+    index('payment_orders_utr_idx').on(table.utrNumber),
+  ],
+);
+
 export const usersRelations = relations(users, ({ many, one }) => ({
   folders: many(folders),
   conversations: many(conversations),
   uploadedFiles: many(uploadedFiles),
   sessions: many(userSessions),
   settings: one(userSettings),
+  subscription: one(userSubscriptions),
+  paymentOrders: many(paymentOrders),
   usageLogs: many(usageLogs),
 }));
 
@@ -233,4 +304,12 @@ export const messagesRelations = relations(messages, ({ one }) => ({
     fields: [messages.conversationId],
     references: [conversations.id],
   }),
+}));
+
+export const userSubscriptionsRelations = relations(userSubscriptions, ({ one }) => ({
+  user: one(users, { fields: [userSubscriptions.userId], references: [users.id] }),
+}));
+
+export const paymentOrdersRelations = relations(paymentOrders, ({ one }) => ({
+  user: one(users, { fields: [paymentOrders.userId], references: [users.id] }),
 }));

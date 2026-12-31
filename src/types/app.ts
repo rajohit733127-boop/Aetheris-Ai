@@ -1,5 +1,66 @@
 import type { ImageDesignPayload } from '../utils/imageEditor';
 
+export type SubscriptionPlan = 'free' | 'plus' | 'pro';
+
+export interface SubscriptionInfo {
+  plan: SubscriptionPlan;
+  status: 'active' | 'cancelled' | 'expired';
+  amountInr: number;
+  currentPeriodStart?: string | null;
+  currentPeriodEnd?: string | null;
+  paymentMethod?: string | null;
+  gatewayMode?: 'razorpay' | 'upi_manual' | 'sandbox';
+}
+
+export interface UpiPaymentConfig {
+  upiId: string;
+  payeeName: string;
+  merchantQrDataUrl?: string | null;
+  instructions?: string;
+  configured: boolean;
+  updatedAt?: string | null;
+}
+
+export interface PlanCardItem {
+  id: SubscriptionPlan;
+  name: string;
+  priceInr: number;
+  billingCycle: 'forever' | 'month';
+  tagline: string;
+  features: string[];
+  models: Array<{ modelId: string; displayName: string; highlight?: string }>;
+}
+
+export type PaymentOrderStatus = 'created' | 'pending_verification' | 'paid' | 'rejected' | 'failed';
+
+export interface PaymentOrderItem {
+  id: number;
+  orderCode: string;
+  plan: 'plus' | 'pro';
+  amountInr: number;
+  currency: string;
+  paymentMethod: string;
+  paymentReference?: string | null;
+  gateway: string;
+  receiptNumber?: string | null;
+  status: PaymentOrderStatus;
+  utrNumber?: string | null;
+  hasProof?: boolean;
+  submittedAt?: string | null;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  reviewNotes?: string | null;
+  createdAt: string;
+  paidAt?: string | null;
+}
+
+export interface AdminPaymentOrderItem extends PaymentOrderItem {
+  userId: number;
+  userEmail: string;
+  userName?: string | null;
+  proofImageData?: string | null;
+}
+
 export interface CitationItem {
   url: string;
   title?: string;
@@ -62,6 +123,7 @@ export interface ModelConfigItem {
   displayName: string;
   description: string;
   tier: 'standard' | 'fast' | 'paid' | string;
+  requiredPlan?: SubscriptionPlan;
   enabled: boolean;
   dailyLimit: number;
   supportsThinking: boolean;
@@ -101,15 +163,36 @@ export type ChatMode =
   | 'research';
 
 export const CHAT_MODEL_IDS = [
-  'gemini-helium',
-  'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview',
   'gemini-3.1-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-helium',
   'gemini-4-hydrogen',
-  'gemini-4-neon',
-  'gemini-4-argon',
   'gemini-4-carbon',
+  'gemini-4-neon',
 ] as const;
+
+export const MODEL_PLAN_MAP: Record<string, SubscriptionPlan> = {
+  'gemini-3.5-flash-lite': 'free',
+  'gemini-3-flash-preview': 'free',
+  'gemini-3.1-flash-lite': 'free',
+  'gemini-3.5-flash': 'free',
+  'gemini-helium': 'plus',
+  'gemini-4-hydrogen': 'plus',
+  'gemini-4-carbon': 'pro',
+  'gemini-4-neon': 'pro',
+};
+
+export const PLAN_RANK_MAP: Record<SubscriptionPlan, number> = {
+  free: 0,
+  plus: 1,
+  pro: 2,
+};
+
+export function hasPlanAccess(userPlan: SubscriptionPlan, requiredPlan: SubscriptionPlan = 'free'): boolean {
+  return (PLAN_RANK_MAP[userPlan] ?? 0) >= (PLAN_RANK_MAP[requiredPlan] ?? 0);
+}
 
 export const RESEARCH_AGENT_IDS = [
   'deep-research-preview-04-2026',
@@ -118,6 +201,7 @@ export const RESEARCH_AGENT_IDS = [
 
 export type AppView =
   | 'chat'
+  | 'billing'
   | 'settings'
   | 'admin';
 

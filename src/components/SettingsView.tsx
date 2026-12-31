@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Sun, Moon, Trash2, Save, LogOut, Smartphone } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
+import { AetherisLogo } from './AetherisLogo';
 import {
   CHAT_MODEL_IDS,
   type AppUser,
@@ -64,15 +65,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <div className="h-full overflow-y-auto px-4 py-8 md:px-8">
-      <form onSubmit={handleSave} className="mx-auto max-w-3xl space-y-6">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-[#0B1B3B] md:text-3xl dark:text-white">
-            Settings
-          </h1>
-          <p className="mt-1.5 text-sm text-[#4A5D80] dark:text-slate-300">
-            Manage appearance, default AI preferences, privacy controls, and your workspace profile.
-          </p>
+    <div className="h-full overflow-y-auto px-3 py-4 sm:px-4 sm:py-8 md:px-8">
+      <form onSubmit={handleSave} className="mx-auto max-w-3xl space-y-5 sm:space-y-6">
+        <div className="relative overflow-hidden rounded-2xl border border-[#0B1B3B]/10 bg-[#050914] p-5 text-white shadow-lg sm:rounded-3xl sm:p-6 dark:border-white/10">
+          <img
+            src="/aetheris-banner.jpg"
+            alt="Aetheris AI banner"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-85"
+          />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#050914]/92 via-[#050914]/65 to-transparent" />
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <AetherisLogo size={30} className="mb-2 [&_span:last-child]:text-white [&_span:last-child]:bg-none" />
+              <h1 className="font-display text-xl font-bold tracking-tight text-white sm:text-2xl md:text-3xl">
+                Settings
+              </h1>
+              <p className="mt-1 text-xs text-slate-200/90 sm:text-sm">
+                Manage appearance, default AI preferences, privacy controls, and your workspace profile.
+              </p>
+            </div>
+            <span className="rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-medium text-sky-200 backdrop-blur-md">
+              By Rohit Roy · PM Shri JNV
+            </span>
+          </div>
         </div>
 
         {/* Appearance */}

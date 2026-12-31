@@ -3,6 +3,8 @@ import { adminAuth } from '../lib/firebase-admin.ts';
 import { hashSessionToken } from '../lib/authCrypto.ts';
 import { getUserBySessionTokenHash } from '../lib/repository.ts';
 
+export const SESSION_COOKIE_NAME = 'aetheris_session';
+
 export interface AuthenticatedPrincipal {
   uid: string;
   email?: string;
@@ -13,6 +15,37 @@ export interface AuthenticatedPrincipal {
 
 export interface AuthRequest extends Request {
   user?: AuthenticatedPrincipal;
+}
+
+export function extractSessionCookie(req: Request): string | null {
+  const raw = req.headers.cookie;
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === SESSION_COOKIE_NAME) {
+      const value = decodeURIComponent(part.slice(idx + 1).trim());
+      return value.startsWith('aeth_') ? value : null;
+    }
+  }
+  return null;
+}
+
+function isSameOriginOrCustomHeader(req: Request): boolean {
+  if (req.headers['x-requested-with']) return true;
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    return Boolean(expectedHost && originHost === expectedHost);
+  } catch {
+    return false;
+  }
 }
 
 async function resolvePrincipal(token: string): Promise<AuthenticatedPrincipal | null> {
@@ -43,20 +76,31 @@ async function resolvePrincipal(token: string): Promise<AuthenticatedPrincipal |
   };
 }
 
+function extractToken(req: Request): { token: string | null; fromCookie: boolean } {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice('Bearer '.length).trim();
+    if (token) return { token, fromCookie: false };
+  }
+  const cookieToken = extractSessionCookie(req);
+  if (cookieToken) return { token: cookieToken, fromCookie: true };
+  return { token: null, fromCookie: false };
+}
+
 export const requireAuth = async (
   req: AuthRequest,
   res: Response,
   next: NextFunction,
 ): Promise<void> => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  const { token, fromCookie } = extractToken(req);
+  if (!token) {
     res.status(401).json({ error: 'Unauthorized: Missing sign-in token' });
     return;
   }
 
-  const token = authHeader.slice('Bearer '.length).trim();
-  if (!token) {
-    res.status(401).json({ error: 'Unauthorized: Empty sign-in token' });
+  const isMutation = req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE';
+  if (fromCookie && isMutation && !isSameOriginOrCustomHeader(req)) {
+    res.status(403).json({ error: 'Forbidden: Cross-site request blocked' });
     return;
   }
 
@@ -79,16 +123,14 @@ export const optionalAuth = async (
   _res: Response,
   next: NextFunction,
 ): Promise<void> => {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice('Bearer '.length).trim();
-    if (token) {
-      try {
-        const principal = await resolvePrincipal(token);
-        if (principal) req.user = principal;
-      } catch {
-        // Leave req.user undefined for optional routes
-      }
+  const { token, fromCookie } = extractToken(req);
+  const isMutation = req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE';
+  if (token && (!fromCookie || !isMutation || isSameOriginOrCustomHeader(req))) {
+    try {
+      const principal = await resolvePrincipal(token);
+      if (principal) req.user = principal;
+    } catch {
+      // Leave req.user undefined for optional routes
     }
   }
   next();
