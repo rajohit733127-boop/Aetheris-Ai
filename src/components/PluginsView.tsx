@@ -147,7 +147,7 @@ const SAMPLE_MANIFEST = JSON.stringify(
   {
     name: 'My Automation Hook',
     version: '1.0.0',
-    description: 'Send summaries or structured tasks from Aetheris AI to my HTTPS endpoint.',
+    description: 'Send summaries or structured tasks from Aurai AI to my HTTPS endpoint.',
     endpointUrl: 'https://hooks.zapier.com/hooks/catch/123456/abcdef/',
     method: 'POST',
     triggerKeyword: 'automate',
@@ -1281,7 +1281,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({
 
                 <div className="mt-3 flex items-center justify-between">
                   <span className="font-mono text-[11px] font-semibold text-[#0284C7] dark:text-sky-300">
-                    aetheris.plugin.json
+                    aurai.plugin.json
                   </span>
                   <button
                     type="button"
@@ -1391,7 +1391,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({
                     <span className="leading-relaxed">
                       Payload format for POST webhooks:{' '}
                       <code className="rounded bg-sky-50 px-1 py-0.5 font-mono text-[10.5px] text-[#0284C7] break-all dark:bg-sky-950/60 dark:text-sky-300">
-                        {`{ query, source: "aetheris-ai" }`}
+                        {`{ query, source: "aurai-ai" }`}
                       </code>
                       .
                     </span>
@@ -1558,7 +1558,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({
                   <div className="flex items-start gap-2 rounded-xl border border-amber-300/70 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/35 dark:text-amber-200">
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                     <span>
-                      Aetheris asks for your confirmation before external services perform consequential actions (sending messages, publishing, deleting, or payments).
+                      Aurai asks for your confirmation before external services perform consequential actions (sending messages, publishing, deleting, or payments).
                     </span>
                   </div>
                 )}

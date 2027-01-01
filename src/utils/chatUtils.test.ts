@@ -27,7 +27,7 @@ test('estimateTokens returns sensible counts', () => {
 
 test('sanitizeFilename normalizes arbitrary titles safely', () => {
   assert.equal(sanitizeFilename('Quantum Computing: 2026 Report!'), 'quantum-computing-2026-report');
-  assert.equal(sanitizeFilename('***'), 'aetheris-chat');
+  assert.equal(sanitizeFilename('***'), 'aurai-chat');
 });
 
 test('buildConversationTitle trims and truncates long prompts', () => {
@@ -52,7 +52,7 @@ test('buildExportText includes title, credit, speaker labels, and content', () =
     { role: 'user', content: 'Hi' },
     { role: 'assistant', content: 'Hello there', model: 'gemini-helium', thinking: 'Greet back' },
   ]);
-  assert.match(out, /Aetheris AI — My Chat/);
+  assert.match(out, /Aurai AI — My Chat/);
   assert.match(out, /Made by Rohit Roy/);
   assert.match(out, /Reasoning Summary/);
   assert.match(out, /Hello there/);

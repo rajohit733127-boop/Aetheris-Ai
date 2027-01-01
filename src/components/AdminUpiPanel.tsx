@@ -39,7 +39,7 @@ export const AdminUpiPanel: React.FC<AdminUpiPanelProps> = ({
   onOrdersChanged,
 }) => {
   const [upiId, setUpiId] = useState('');
-  const [payeeName, setPayeeName] = useState('Aetheris AI');
+  const [payeeName, setPayeeName] = useState('Aurai AI');
   const [instructions, setInstructions] = useState('');
   const [merchantQrDataUrl, setMerchantQrDataUrl] = useState<string | null>(null);
   const [previewQr, setPreviewQr] = useState('');
@@ -66,7 +66,7 @@ export const AdminUpiPanel: React.FC<AdminUpiPanelProps> = ({
         const cfg = json.upiConfig;
         if (cfg) {
           setUpiId(cfg.upiId || '');
-          setPayeeName(cfg.payeeName || 'Aetheris AI');
+          setPayeeName(cfg.payeeName || 'Aurai AI');
           setInstructions(cfg.instructions || '');
           setMerchantQrDataUrl(cfg.merchantQrDataUrl || null);
         }
@@ -109,9 +109,9 @@ export const AdminUpiPanel: React.FC<AdminUpiPanelProps> = ({
     if (!upiId.trim() || !isValidUpiId(upiId)) return '';
     return buildUpiDeepLink({
       upiId,
-      payeeName: payeeName || 'Aetheris AI',
+      payeeName: payeeName || 'Aurai AI',
       amountInr: 150,
-      note: 'Aetheris Plus Preview',
+      note: 'Aurai Plus Preview',
     });
   }, [payeeName, upiId]);
 
@@ -155,7 +155,7 @@ export const AdminUpiPanel: React.FC<AdminUpiPanelProps> = ({
         method: 'PUT',
         body: JSON.stringify({
           upiId: cleanId,
-          payeeName: payeeName.trim() || 'Aetheris AI',
+          payeeName: payeeName.trim() || 'Aurai AI',
           instructions: instructions.trim(),
           merchantQrDataUrl: merchantQrDataUrl || '',
         }),
@@ -285,7 +285,7 @@ export const AdminUpiPanel: React.FC<AdminUpiPanelProps> = ({
                     type="text"
                     value={payeeName}
                     onChange={(e) => setPayeeName(e.target.value)}
-                    placeholder="Rohit Roy · Aetheris AI"
+                    placeholder="Rohit Roy · Aurai AI"
                     className="h-10 w-full rounded-xl border border-[#0B1B3B]/15 bg-[#F8FBFF] px-3 text-[15px] text-[#0B1B3B] focus:border-[#2563EB] focus:outline-none sm:text-xs dark:border-slate-700 dark:bg-[#060C18] dark:text-white"
                   />
                 </div>
@@ -440,7 +440,7 @@ export const AdminUpiPanel: React.FC<AdminUpiPanelProps> = ({
                         {ord.orderCode}
                       </span>
                       <span className="text-xs font-semibold text-[#1D4ED8] capitalize dark:text-sky-300">
-                        Aetheris {ord.plan} · ₹{ord.amountInr}
+                        Aurai {ord.plan} · ₹{ord.amountInr}
                       </span>
                       {ord.status === 'pending_verification' && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-amber-800 dark:text-amber-300">

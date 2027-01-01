@@ -59,16 +59,16 @@ const DEFAULT_PLANS: PlanCardItem[] = [
     billingCycle: 'forever',
     tagline: 'Fast everyday AI chat, coding, search, and image design.',
     features: [
-      'Aetheris Flash Lite, 3 Flash, 3.1 Flash Lite & 3.5 Flash',
+      'Aurai Flash Lite, 3 Flash, 3.1 Flash Lite & 3.5 Flash',
       'Up to 5,000 daily messages across Free models + keyless image design',
       'Reasoning, Coding, Study, Search, Maps & Plugins',
       'Web Speech voice input & cloud-synced conversations',
     ],
     models: [
-      { modelId: 'gemini-3.5-flash-lite', displayName: 'Aetheris Flash Lite' },
-      { modelId: 'gemini-3-flash-preview', displayName: 'Aetheris 3 Flash' },
-      { modelId: 'gemini-3.1-flash-lite', displayName: 'Aetheris 3.1 Flash Lite' },
-      { modelId: 'gemini-3.5-flash', displayName: 'Aetheris 3.5 Flash' },
+      { modelId: 'gemini-3.5-flash-lite', displayName: 'Aurai Flash Lite' },
+      { modelId: 'gemini-3-flash-preview', displayName: 'Aurai 3 Flash' },
+      { modelId: 'gemini-3.1-flash-lite', displayName: 'Aurai 3.1 Flash Lite' },
+      { modelId: 'gemini-3.5-flash', displayName: 'Aurai 3.5 Flash' },
     ],
   },
   {
@@ -79,13 +79,13 @@ const DEFAULT_PLANS: PlanCardItem[] = [
     tagline: 'Unlock Helium & Hydrogen for smarter daily speed and reasoning.',
     features: [
       'Everything in Free + 10,000 daily Plus messages',
-      'Aetheris Helium — balanced speed & deep insight',
-      'Aetheris Hydrogen — high-depth analytical workflows',
+      'Aurai Helium — balanced speed & deep insight',
+      'Aurai Hydrogen — high-depth analytical workflows',
       '300 daily Deep Research runs & priority routing',
     ],
     models: [
-      { modelId: 'gemini-helium', displayName: 'Aetheris Helium', highlight: 'Plus' },
-      { modelId: 'gemini-4-hydrogen', displayName: 'Aetheris Hydrogen', highlight: 'Plus' },
+      { modelId: 'gemini-helium', displayName: 'Aurai Helium', highlight: 'Plus' },
+      { modelId: 'gemini-4-hydrogen', displayName: 'Aurai Hydrogen', highlight: 'Plus' },
     ],
   },
   {
@@ -96,13 +96,13 @@ const DEFAULT_PLANS: PlanCardItem[] = [
     tagline: 'Full flagship access including Carbon & Neon for maximum intelligence.',
     features: [
       'Everything in Plus (includes Helium & Hydrogen)',
-      'Aetheris Carbon & Neon — flagship reasoning & coding',
+      'Aurai Carbon & Neon — flagship reasoning & coding',
       '25,000 daily Pro messages + 200 Deep Research Max runs',
       'Highest throughput headroom & priority fallback reliability',
     ],
     models: [
-      { modelId: 'gemini-4-carbon', displayName: 'Aetheris Carbon', highlight: 'Pro' },
-      { modelId: 'gemini-4-neon', displayName: 'Aetheris Neon', highlight: 'Pro' },
+      { modelId: 'gemini-4-carbon', displayName: 'Aurai Carbon', highlight: 'Pro' },
+      { modelId: 'gemini-4-neon', displayName: 'Aurai Neon', highlight: 'Pro' },
     ],
   },
 ];
@@ -132,7 +132,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
   );
   const [upiConfig, setUpiConfig] = useState<UpiPaymentConfig>({
     upiId: '',
-    payeeName: 'Aetheris AI',
+    payeeName: 'Aurai AI',
     merchantQrDataUrl: null,
     instructions: '',
     configured: false,
@@ -215,7 +215,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
           const data = await res.json();
           if (res.ok && data.ok && data.subscription) {
             onSubscriptionUpdated(data.subscription);
-            onNotify(`Payment verified via Juspay! Aetheris ${data.subscription.plan.toUpperCase()} is now active.`, 'success');
+            onNotify(`Payment verified via Juspay! Aurai ${data.subscription.plan.toUpperCase()} is now active.`, 'success');
             void loadPlansAndBilling();
           } else {
             onNotify(data.error || `Order status: ${data.status || 'Pending'}. Refresh once completed.`, 'info');
@@ -239,9 +239,9 @@ export const PricingView: React.FC<PricingViewProps> = ({
     if (!orderSession || !upiConfig.upiId) return '';
     return buildUpiDeepLink({
       upiId: upiConfig.upiId,
-      payeeName: upiConfig.payeeName || 'Aetheris AI',
+      payeeName: upiConfig.payeeName || 'Aurai AI',
       amountInr: orderSession.amountInr,
-      note: `Aetheris ${orderSession.plan === 'pro' ? 'Pro' : 'Plus'} ${orderSession.orderCode}`,
+      note: `Aurai ${orderSession.plan === 'pro' ? 'Pro' : 'Plus'} ${orderSession.orderCode}`,
     });
   }, [orderSession, upiConfig.payeeName, upiConfig.upiId]);
 
@@ -278,7 +278,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
 
   const beginCheckout = async (plan: 'plus' | 'pro') => {
     if (!isAuthenticated) {
-      onOpenAuth(`Sign in to subscribe to Aetheris ${plan === 'pro' ? 'Pro (₹450/mo)' : 'Plus (₹150/mo)'}.`);
+      onOpenAuth(`Sign in to subscribe to Aurai ${plan === 'pro' ? 'Pro (₹450/mo)' : 'Plus (₹150/mo)'}.`);
       return;
     }
     setCheckoutPlan(plan);
@@ -488,7 +488,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
         <div className="relative overflow-hidden rounded-2xl border border-[#2563EB]/25 bg-[#050914] p-3.5 text-white shadow-[0_14px_38px_rgba(37,99,235,0.18)] sm:rounded-3xl sm:p-5 dark:border-white/12">
           <img
             src="/aetheris-banner.jpg"
-            alt="Aetheris AI Plans & Billing banner"
+            alt="Aurai AI Plans & Billing banner"
             referrerPolicy="no-referrer"
             className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-85"
           />
@@ -528,7 +528,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
                       : gatewayMode === 'razorpay'
                       ? 'Razorpay Live Checkout'
                       : upiConfig.configured
-                      ? `Pay to ${upiConfig.payeeName || 'Aetheris AI'} · Juspay-ready`
+                      ? `Pay to ${upiConfig.payeeName || 'Aurai AI'} · Juspay-ready`
                       : 'Juspay-ready · Owner UPI ready in Admin'}
                   </span>
                 </span>
@@ -599,7 +599,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
               >
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="font-display text-[15px] font-bold text-[#0B1B3B] sm:text-base dark:text-white">
-                    Aetheris {plan.name}
+                    Aurai {plan.name}
                   </h2>
                   {isPro && (
                     <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-300">
@@ -854,7 +854,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
                   <div className="flex items-center gap-1.5">
                     <Lock className="h-4 w-4 text-emerald-500" />
                     <h2 className="font-display text-base font-bold text-[#0B1B3B] sm:text-lg dark:text-white">
-                      UPI Checkout — Aetheris {checkoutPlan === 'pro' ? 'Pro' : 'Plus'}
+                      UPI Checkout — Aurai {checkoutPlan === 'pro' ? 'Pro' : 'Plus'}
                     </h2>
                   </div>
                   <p className="mt-0.5 text-[11px] text-[#4A5D80] dark:text-slate-400">
@@ -915,7 +915,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
                             </div>
                           )}
                           <span className="mt-1 text-[10px] font-semibold text-slate-700">
-                            {upiConfig.payeeName || 'Aetheris AI'}
+                            {upiConfig.payeeName || 'Aurai AI'}
                           </span>
                         </div>
 

@@ -62,7 +62,7 @@ export const AetherisOrb: React.FC<AetherisOrbProps> = ({
       >
         <img
           src={orbSrc}
-          alt="Aetheris AI"
+          alt="Aurai AI"
           referrerPolicy="no-referrer"
           draggable={false}
           className="h-full w-full object-cover scale-[1.59]"

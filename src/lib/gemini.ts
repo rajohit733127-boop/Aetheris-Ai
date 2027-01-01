@@ -36,16 +36,16 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionPlan, PlanDefinition> = {
     billingCycle: 'forever',
     tagline: 'Fast everyday AI chat, coding, search, and image design.',
     features: [
-      'Aetheris Flash Lite, 3 Flash, 3.1 Flash Lite & 3.5 Flash',
+      'Aurai Flash Lite, 3 Flash, 3.1 Flash Lite & 3.5 Flash',
       'Up to 5,000 daily messages across Free models + keyless image design',
       'Reasoning, Coding, Study, Search, Maps & Plugins',
       'Web Speech voice input & cloud-synced conversations',
     ],
     models: [
-      { modelId: 'gemini-3.5-flash-lite', displayName: 'Aetheris Flash Lite' },
-      { modelId: 'gemini-3-flash-preview', displayName: 'Aetheris 3 Flash' },
-      { modelId: 'gemini-3.1-flash-lite', displayName: 'Aetheris 3.1 Flash Lite' },
-      { modelId: 'gemini-3.5-flash', displayName: 'Aetheris 3.5 Flash' },
+      { modelId: 'gemini-3.5-flash-lite', displayName: 'Aurai Flash Lite' },
+      { modelId: 'gemini-3-flash-preview', displayName: 'Aurai 3 Flash' },
+      { modelId: 'gemini-3.1-flash-lite', displayName: 'Aurai 3.1 Flash Lite' },
+      { modelId: 'gemini-3.5-flash', displayName: 'Aurai 3.5 Flash' },
     ],
   },
   plus: {
@@ -56,13 +56,13 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionPlan, PlanDefinition> = {
     tagline: 'Unlock Helium & Hydrogen for smarter daily speed and reasoning.',
     features: [
       'Everything in Free + 10,000 daily Plus messages',
-      'Aetheris Helium — balanced speed & deep insight',
-      'Aetheris Hydrogen — high-depth analytical workflows',
+      'Aurai Helium — balanced speed & deep insight',
+      'Aurai Hydrogen — high-depth analytical workflows',
       '300 daily Deep Research runs & priority routing',
     ],
     models: [
-      { modelId: 'gemini-helium', displayName: 'Aetheris Helium', highlight: 'Plus' },
-      { modelId: 'gemini-4-hydrogen', displayName: 'Aetheris Hydrogen', highlight: 'Plus' },
+      { modelId: 'gemini-helium', displayName: 'Aurai Helium', highlight: 'Plus' },
+      { modelId: 'gemini-4-hydrogen', displayName: 'Aurai Hydrogen', highlight: 'Plus' },
     ],
   },
   pro: {
@@ -73,13 +73,13 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionPlan, PlanDefinition> = {
     tagline: 'Full flagship access including Carbon & Neon for maximum intelligence.',
     features: [
       'Everything in Plus (includes Helium & Hydrogen)',
-      'Aetheris Carbon & Neon — flagship reasoning & coding',
+      'Aurai Carbon & Neon — flagship reasoning & coding',
       '25,000 daily Pro messages + 200 Deep Research Max runs',
       'Highest throughput headroom & priority fallback reliability',
     ],
     models: [
-      { modelId: 'gemini-4-carbon', displayName: 'Aetheris Carbon', highlight: 'Pro' },
-      { modelId: 'gemini-4-neon', displayName: 'Aetheris Neon', highlight: 'Pro' },
+      { modelId: 'gemini-4-carbon', displayName: 'Aurai Carbon', highlight: 'Pro' },
+      { modelId: 'gemini-4-neon', displayName: 'Aurai Neon', highlight: 'Pro' },
     ],
   },
 };
@@ -93,7 +93,7 @@ export const PLAN_RANK: Record<SubscriptionPlan, number> = {
 export const DEFAULT_MODEL_CONFIGS = [
   {
     modelId: 'gemini-3.5-flash-lite',
-    displayName: 'Aetheris Flash Lite',
+    displayName: 'Aurai Flash Lite',
     description: 'Fast everyday responses with Reasoning, Coding, Search, Maps, and Design modes.',
     tier: 'fast',
     requiredPlan: 'free' as SubscriptionPlan,
@@ -106,7 +106,7 @@ export const DEFAULT_MODEL_CONFIGS = [
   },
   {
     modelId: 'gemini-3-flash-preview',
-    displayName: 'Aetheris 3 Flash',
+    displayName: 'Aurai 3 Flash',
     description: 'Fast, reliable reasoning model for coding, study, and analysis.',
     tier: 'standard',
     requiredPlan: 'free' as SubscriptionPlan,
@@ -119,7 +119,7 @@ export const DEFAULT_MODEL_CONFIGS = [
   },
   {
     modelId: 'gemini-3.1-flash-lite',
-    displayName: 'Aetheris 3.1 Flash Lite',
+    displayName: 'Aurai 3.1 Flash Lite',
     description: 'Ultra-fast lightweight model for instant Q&A and everyday drafts.',
     tier: 'fast',
     requiredPlan: 'free' as SubscriptionPlan,
@@ -132,8 +132,8 @@ export const DEFAULT_MODEL_CONFIGS = [
   },
   {
     modelId: 'gemini-3.5-flash',
-    displayName: 'Aetheris 3.5 Flash',
-    description: 'General-purpose model (auto-switches to Aetheris 3 Flash if busy).',
+    displayName: 'Aurai 3.5 Flash',
+    description: 'General-purpose model (auto-switches to Aurai 3 Flash if busy).',
     tier: 'standard',
     requiredPlan: 'free' as SubscriptionPlan,
     enabled: true,
@@ -145,7 +145,7 @@ export const DEFAULT_MODEL_CONFIGS = [
   },
   {
     modelId: 'gemini-helium',
-    displayName: 'Aetheris Helium',
+    displayName: 'Aurai Helium',
     description: 'Plus model — crisp multimodal reasoning, writing, and everyday speed.',
     tier: 'paid',
     requiredPlan: 'plus' as SubscriptionPlan,
@@ -158,7 +158,7 @@ export const DEFAULT_MODEL_CONFIGS = [
   },
   {
     modelId: 'gemini-4-hydrogen',
-    displayName: 'Aetheris Hydrogen',
+    displayName: 'Aurai Hydrogen',
     description: 'Plus model — deep multi-step problem solving, study, and research synthesis.',
     tier: 'paid',
     requiredPlan: 'plus' as SubscriptionPlan,
@@ -171,7 +171,7 @@ export const DEFAULT_MODEL_CONFIGS = [
   },
   {
     modelId: 'gemini-4-carbon',
-    displayName: 'Aetheris Carbon',
+    displayName: 'Aurai Carbon',
     description: 'Pro model — maximum reasoning depth for debugging, math, proofs, and architecture.',
     tier: 'paid',
     requiredPlan: 'pro' as SubscriptionPlan,
@@ -184,7 +184,7 @@ export const DEFAULT_MODEL_CONFIGS = [
   },
   {
     modelId: 'gemini-4-neon',
-    displayName: 'Aetheris Neon',
+    displayName: 'Aurai Neon',
     description: 'Pro flagship model — complex coding, STEM, analysis, and multi-turn engineering.',
     tier: 'paid',
     requiredPlan: 'pro' as SubscriptionPlan,
@@ -197,7 +197,7 @@ export const DEFAULT_MODEL_CONFIGS = [
   },
   {
     modelId: 'deep-research-preview-04-2026',
-    displayName: 'Aetheris Deep Research Agent',
+    displayName: 'Aurai Deep Research Agent',
     description: 'Fast, interactive multi-step web research with live progress and cited findings.',
     tier: 'paid',
     requiredPlan: 'plus' as SubscriptionPlan,
@@ -210,7 +210,7 @@ export const DEFAULT_MODEL_CONFIGS = [
   },
   {
     modelId: 'deep-research-max-preview-04-2026',
-    displayName: 'Aetheris Deep Research Max Agent',
+    displayName: 'Aurai Deep Research Max Agent',
     description: 'Maximum exhaustiveness autonomous research agent for deep technical briefs.',
     tier: 'paid',
     requiredPlan: 'pro' as SubscriptionPlan,
@@ -268,14 +268,14 @@ export function formatGeminiError(err: unknown): { status: number; message: stri
     return {
       status: 429,
       message:
-        'This model requires a paid tier or higher quota. Switch to Aetheris Flash Lite or Aetheris 3 Flash, or select a billing-enabled API key in Settings > Secrets.',
+        'This model requires a paid tier or higher quota. Switch to Aurai Flash Lite or Aurai 3 Flash, or select a billing-enabled API key in Settings > Secrets.',
     };
   }
   if (lower.includes('not_found') || lower.includes('404')) {
     return {
       status: 404,
       message:
-        'The requested model is unavailable on your current API tier. Try Aetheris Flash Lite or Aetheris 3 Flash.',
+        'The requested model is unavailable on your current API tier. Try Aurai Flash Lite or Aurai 3 Flash.',
     };
   }
   if (
@@ -288,7 +288,7 @@ export function formatGeminiError(err: unknown): { status: number; message: stri
     return {
       status: 504,
       message:
-        'The model took too long to respond. Please retry or switch to Aetheris Flash Lite for faster replies.',
+        'The model took too long to respond. Please retry or switch to Aurai Flash Lite for faster replies.',
     };
   }
   if (

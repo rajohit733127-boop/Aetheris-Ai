@@ -60,7 +60,7 @@ import { loadPluginState, savePluginState, type PluginState } from './types/plug
 const FALLBACK_MODELS: ModelConfigItem[] = [
   {
     modelId: 'gemini-3.5-flash-lite',
-    displayName: 'Aetheris Flash Lite',
+    displayName: 'Aurai Flash Lite',
     description: 'Fast everyday responses with Reasoning, Coding, Search, Maps, and Design modes.',
     tier: 'fast',
     enabled: true,
@@ -72,7 +72,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
   },
   {
     modelId: 'gemini-3-flash-preview',
-    displayName: 'Aetheris 3 Flash',
+    displayName: 'Aurai 3 Flash',
     description: 'Fast, reliable reasoning model for coding, study, and analysis.',
     tier: 'standard',
     enabled: true,
@@ -84,7 +84,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
   },
   {
     modelId: 'gemini-3.1-flash-lite',
-    displayName: 'Aetheris 3.1 Flash Lite',
+    displayName: 'Aurai 3.1 Flash Lite',
     description: 'Ultra-fast lightweight model for instant Q&A and everyday drafts.',
     tier: 'fast',
     enabled: true,
@@ -96,8 +96,8 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
   },
   {
     modelId: 'gemini-3.5-flash',
-    displayName: 'Aetheris 3.5 Flash',
-    description: 'General-purpose model (auto-switches to Aetheris 3 Flash if busy).',
+    displayName: 'Aurai 3.5 Flash',
+    description: 'General-purpose model (auto-switches to Aurai 3 Flash if busy).',
     tier: 'standard',
     requiredPlan: 'free',
     enabled: true,
@@ -109,7 +109,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
   },
   {
     modelId: 'gemini-helium',
-    displayName: 'Aetheris Helium',
+    displayName: 'Aurai Helium',
     description: 'Plus model — crisp multimodal reasoning, writing, and everyday speed.',
     tier: 'paid',
     requiredPlan: 'plus',
@@ -122,7 +122,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
   },
   {
     modelId: 'gemini-4-hydrogen',
-    displayName: 'Aetheris Hydrogen',
+    displayName: 'Aurai Hydrogen',
     description: 'Plus model — deep multi-step problem solving, study, and research synthesis.',
     tier: 'paid',
     requiredPlan: 'plus',
@@ -135,7 +135,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
   },
   {
     modelId: 'gemini-4-carbon',
-    displayName: 'Aetheris Carbon',
+    displayName: 'Aurai Carbon',
     description: 'Pro model — maximum reasoning depth for debugging, math, proofs, and architecture.',
     tier: 'paid',
     requiredPlan: 'pro',
@@ -148,7 +148,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
   },
   {
     modelId: 'gemini-4-neon',
-    displayName: 'Aetheris Neon',
+    displayName: 'Aurai Neon',
     description: 'Pro flagship model — complex coding, STEM, analysis, and multi-turn engineering.',
     tier: 'paid',
     requiredPlan: 'pro',
@@ -161,7 +161,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
   },
   {
     modelId: 'deep-research-preview-04-2026',
-    displayName: 'Aetheris Deep Research Agent',
+    displayName: 'Aurai Deep Research Agent',
     description: 'Fast, interactive multi-step web research with live progress and cited findings.',
     tier: 'paid',
     requiredPlan: 'plus',
@@ -174,7 +174,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
   },
   {
     modelId: 'deep-research-max-preview-04-2026',
-    displayName: 'Aetheris Deep Research Max Agent',
+    displayName: 'Aurai Deep Research Max Agent',
     description: 'Maximum exhaustiveness autonomous research agent for deep technical briefs.',
     tier: 'paid',
     requiredPlan: 'pro',
@@ -254,11 +254,11 @@ export default function App() {
 
   useEffect(() => {
     const titleMap: Record<AppView, string> = {
-      chat: 'Aetheris AI – Smart AI Assistant, Research, Coding & Live Plugins',
-      plugins: 'Aetheris AI Plugins & App Marketplace – Connect GitHub, Canva, Vercel & More',
-      billing: 'Aetheris AI Plans & Pricing – Free, Plus (₹150) & Pro (₹450)',
-      settings: 'Settings – Aetheris AI',
-      admin: 'Admin Dashboard & Traffic Shield – Aetheris AI',
+      chat: 'Aurai AI – Smart AI Assistant, Research, Coding & Live Plugins',
+      plugins: 'Aurai AI Plugins & App Marketplace – Connect GitHub, Canva, Vercel & More',
+      billing: 'Aurai AI Plans & Pricing – Free, Plus (₹150) & Pro (₹450)',
+      settings: 'Settings – Aurai AI',
+      admin: 'Admin Dashboard & Traffic Shield – Aurai AI',
     };
     document.title = titleMap[activeView] || titleMap.chat;
   }, [activeView]);
@@ -319,7 +319,7 @@ export default function App() {
     [],
   );
 
-  // Sync Tailwind v4 .dark class on <html>
+  // Sync Tailwind v4 .dark class on <html> and browser status bar theme-color
   useEffect(() => {
     const root = document.documentElement;
     if (settings.theme === 'dark') {
@@ -327,6 +327,9 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
+    const statusHex = settings.theme === 'dark' ? '#050914' : '#f6f9fd';
+    const metaTags = document.querySelectorAll('meta[name="theme-color"]:not([media])');
+    metaTags.forEach((tag) => tag.setAttribute('content', statusHex));
     try {
       localStorage.setItem('aetheris-theme', settings.theme);
     } catch {
@@ -671,7 +674,7 @@ export default function App() {
                       : data.action === 'edit_photo'
                       ? 'Here is your redesigned image. Click **Studio Edit** to fine-tune sliders, text, or export as PNG/JPG.'
                       : 'Here is your generated vector graphic. Export it as **SVG** or **PNG (2x)** below.'),
-                  model: data.model || 'aetheris-vision-flux',
+                  model: data.model || 'aurai-vision-flux',
                   mode: 'image',
                   imageDesign: design,
                 }
@@ -731,7 +734,7 @@ export default function App() {
           setPreselectedBillingPlan(reqPlan);
           setActiveView('billing');
           notify(
-            errJson.error || `Upgrade to Aetheris ${reqPlan === 'pro' ? 'Pro (₹450/mo)' : 'Plus (₹150/mo)'} to use this model.`,
+            errJson.error || `Upgrade to Aurai ${reqPlan === 'pro' ? 'Pro (₹450/mo)' : 'Plus (₹150/mo)'} to use this model.`,
             'info',
           );
           setMessages((prev) => prev.filter((m) => m.id !== asstId));
@@ -978,7 +981,7 @@ export default function App() {
     const token = getWorkspaceAccessToken();
     if (!token) {
       setAuthNotice(
-        'Please sign in with Google again so Aetheris has permission to create Google Docs and Slides.',
+        'Please sign in with Google again so Aurai has permission to create Google Docs and Slides.',
       );
       setAuthModalOpen(true);
       return null;
@@ -991,7 +994,7 @@ export default function App() {
     if (!token) return;
     setConfirmState({
       title: 'Create a new Google Doc?',
-      description: `This will create "${title || 'Aetheris AI Conversation'}" in your Google Docs account with the full conversation content.`,
+      description: `This will create "${title || 'Aurai AI Conversation'}" in your Google Docs account with the full conversation content.`,
       confirmLabel: 'Create Google Doc',
       action: async () => {
         const res = await fetch('/api/workspace/export-doc', {
@@ -1000,7 +1003,7 @@ export default function App() {
             Authorization: `Bearer ${token}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ title: title || 'Aetheris AI Conversation', content }),
+          body: JSON.stringify({ title: title || 'Aurai AI Conversation', content }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Google Docs export failed.');
@@ -1019,7 +1022,7 @@ export default function App() {
 
     setConfirmState({
       title: 'Create a new Google Slides deck?',
-      description: `This will create "${title || 'Aetheris AI Presentation'}" (${slides.length} slides) in your Google Slides account.`,
+      description: `This will create "${title || 'Aurai AI Presentation'}" (${slides.length} slides) in your Google Slides account.`,
       confirmLabel: 'Create Slide Deck',
       action: async () => {
         const res = await fetch('/api/workspace/export-slides', {
@@ -1028,7 +1031,7 @@ export default function App() {
             Authorization: `Bearer ${token}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ title: title || 'Aetheris AI Presentation', slides }),
+          body: JSON.stringify({ title: title || 'Aurai AI Presentation', slides }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Google Slides export failed.');
@@ -1113,7 +1116,7 @@ export default function App() {
       setActiveView('billing');
       const modelName = models.find((m) => m.modelId === modelId)?.displayName || modelId;
       notify(
-        `${modelName} requires Aetheris ${targetPlan === 'pro' ? 'Pro (₹450/mo)' : 'Plus (₹150/mo)'}.`,
+        `${modelName} requires Aurai ${targetPlan === 'pro' ? 'Pro (₹450/mo)' : 'Plus (₹150/mo)'}.`,
         'info',
       );
       return;
@@ -1169,16 +1172,16 @@ export default function App() {
               </a>
             </div>
           )}
-          {/* Floating minimal stage top bar */}
-          <header className="relative z-10 flex h-12 shrink-0 items-center justify-between gap-1.5 px-2.5 pt-[env(safe-area-inset-top)] sm:h-13 sm:gap-2.5 sm:px-4 md:px-5 lg:h-14">
+          {/* Floating minimal stage top bar with true notched safe-area height */}
+          <header className="relative z-10 flex min-h-[calc(3.25rem+env(safe-area-inset-top))] shrink-0 items-center justify-between gap-1.5 px-[max(0.625rem,env(safe-area-inset-left))] pr-[max(0.625rem,env(safe-area-inset-right))] pt-[env(safe-area-inset-top)] sm:min-h-[calc(3.5rem+env(safe-area-inset-top))] sm:gap-2.5 sm:px-4 md:px-5 lg:min-h-14 lg:pt-0">
             <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
                 aria-label="Open navigation menu"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#0B1B3B]/10 bg-white/75 text-[#0B1B3B] backdrop-blur-md transition-colors hover:bg-white sm:h-9 sm:w-9 lg:hidden dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:bg-white/[0.1]"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#0B1B3B]/10 bg-white/80 text-[#0B1B3B] backdrop-blur-md transition-all hover:bg-white active:scale-[0.95] lg:hidden dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:bg-white/[0.1]"
               >
-                <Menu className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
+                <Menu className="h-4.5 w-4.5" />
               </button>
               {sidebarCollapsed && (
                 <button
@@ -1269,7 +1272,7 @@ export default function App() {
                   </span>
                 </div>
               )}
-              <span className="sr-only">{activeModelObj?.displayName || 'Aetheris Flash Lite'}</span>
+              <span className="sr-only">{activeModelObj?.displayName || 'Aurai Flash Lite'}</span>
             </div>
 
             <div className="flex items-center gap-1 sm:gap-2 shrink-0">
@@ -1281,7 +1284,7 @@ export default function App() {
                     setActiveView('billing');
                   }}
                   aria-label="Plans and upgrade"
-                  className="inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-500/12 text-xs font-semibold text-amber-800 backdrop-blur-md transition-colors hover:bg-amber-500/20 whitespace-nowrap shrink-0 sm:h-9 sm:w-auto sm:px-3 dark:border-amber-300/25 dark:bg-amber-400/12 dark:text-amber-200 dark:hover:bg-amber-400/20"
+                  className="inline-flex h-9 w-9 items-center justify-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-500/12 text-xs font-semibold text-amber-800 backdrop-blur-md transition-all hover:bg-amber-500/20 active:scale-[0.96] whitespace-nowrap shrink-0 sm:w-auto sm:px-3 dark:border-amber-300/25 dark:bg-amber-400/12 dark:text-amber-200 dark:hover:bg-amber-400/20"
                 >
                   <Crown className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">
@@ -1295,7 +1298,7 @@ export default function App() {
                 onClick={() => setSemanticOpen(true)}
                 aria-label="Semantic search"
                 title="Semantic Search (Ctrl+K)"
-                className="hidden h-9 w-9 items-center justify-center rounded-full border border-[#0B1B3B]/10 bg-white/75 text-[#4A5D80] backdrop-blur-md transition-colors hover:bg-white hover:text-[#0B1B3B] sm:inline-flex dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-300 dark:hover:bg-white/[0.12] dark:hover:text-white"
+                className="hidden h-9 w-9 items-center justify-center rounded-full border border-[#0B1B3B]/10 bg-white/80 text-[#4A5D80] backdrop-blur-md transition-all hover:bg-white hover:text-[#0B1B3B] active:scale-[0.96] sm:inline-flex dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-300 dark:hover:bg-white/[0.12] dark:hover:text-white"
               >
                 <Search className="h-4 w-4" />
               </button>
@@ -1308,15 +1311,15 @@ export default function App() {
                   })
                 }
                 aria-label={settings.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#0B1B3B]/10 bg-white/75 text-[#4A5D80] backdrop-blur-md transition-colors hover:bg-white hover:text-[#0B1B3B] sm:h-9 sm:w-9 dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:bg-white/[0.12] dark:hover:text-white"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#0B1B3B]/10 bg-white/80 text-[#4A5D80] backdrop-blur-md transition-all hover:bg-white hover:text-[#0B1B3B] active:scale-[0.96] dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:bg-white/[0.12] dark:hover:text-white"
               >
-                {settings.theme === 'dark' ? <Sun className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> : <Moon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
+                {settings.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
               <button
                 type="button"
                 onClick={handleNewChat}
                 aria-label="New Chat"
-                className="inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-full border border-[#2563EB]/20 bg-[#2563EB]/10 text-xs font-semibold text-[#1D4ED8] backdrop-blur-md transition-all hover:bg-[#2563EB]/18 whitespace-nowrap shrink-0 sm:h-9 sm:w-auto sm:px-3.5 dark:border-blue-400/25 dark:bg-blue-500/18 dark:text-blue-200 dark:hover:bg-blue-500/28"
+                className="inline-flex h-9 w-9 items-center justify-center gap-1.5 rounded-full border border-[#2563EB]/20 bg-[#2563EB]/10 text-xs font-semibold text-[#1D4ED8] backdrop-blur-md transition-all hover:bg-[#2563EB]/18 active:scale-[0.96] whitespace-nowrap shrink-0 sm:w-auto sm:px-3.5 dark:border-blue-400/25 dark:bg-blue-500/18 dark:text-blue-200 dark:hover:bg-blue-500/28"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">New Chat</span>

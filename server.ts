@@ -153,7 +153,7 @@ interface TrafficRequestSample {
 const trafficShield = {
   globalEnabled: true,
   maintenanceMode: false,
-  maintenanceMessage: 'Aetheris AI is performing brief scheduled maintenance. Please check back in a few moments.',
+  maintenanceMessage: 'Aurai AI is performing brief scheduled maintenance. Please check back in a few moments.',
   limits: {
     chatRpm: 120,
     imageRpm: 45,
@@ -485,7 +485,7 @@ function isDeveloperIdentityQuestion(prompt: string): boolean {
   }
   return (
     /\bwho\b.{0,32}\b(developer|creator|maker|owner|author|builder|founder|programmer|coder)\b/i.test(cleaned) ||
-    /\bwho\b.{0,24}\b(developed|created|built|made|designed|owns|trained|coded|programmed|invented)\b.{0,24}\b(you|u|aetheris|this\s+(?:ai|app|bot|chatbot|assistant|web|website))\b/i.test(cleaned) ||
+    /\bwho\b.{0,24}\b(developed|created|built|made|designed|owns|trained|coded|programmed|invented)\b.{0,24}\b(you|u|aurai|aetheris|this\s+(?:ai|app|bot|chatbot|assistant|web|website))\b/i.test(cleaned) ||
     /\b(tell\s+me\s+about|what(?:'s|\s+is)\s+the\s+name\s+of|name)\b.{0,24}\b(your|the)\s+(developer|creator|maker|owner|author|builder)\b/i.test(cleaned) ||
     /\b(your|the)\s+(developer|creator|maker|owner)\s+name\b/i.test(cleaned) ||
     /\b(tumhe|tujhe|aapko|is\s+ai\s+ko)\b.{0,24}\b(kisne\s+banaya|developer|creator)\b/i.test(cleaned)
@@ -493,11 +493,11 @@ function isDeveloperIdentityQuestion(prompt: string): boolean {
 }
 
 const DEVELOPER_IDENTITY_REPLY =
-  'I am **Aetheris AI**, developed by **Rohit Roy**, a Class VIII student at **PM Shri Jawahar Navodaya Vidyalaya**. Rohit created Aetheris AI to help with smart research, reasoning, coding, live web search, maps, study help, and visual design.';
+  'I am **Aurai AI**, developed by **Rohit Roy**, a Class VIII student at **PM Shri Jawahar Navodaya Vidyalaya**. Rohit created Aurai AI to help with smart research, reasoning, coding, live web search, maps, study help, and visual design.';
 
 function buildSystemInstruction(mode: string, customInstruction?: string): string {
   const base = [
-    'You are Aetheris AI, a sharp, realistic, and deeply helpful AI research, reasoning, coding, and engineering assistant created and developed by Rohit Roy (Class VIII student at PM Shri Jawahar Navodaya Vidyalaya).',
+    'You are Aurai AI, a sharp, realistic, and deeply helpful AI research, reasoning, coding, and engineering assistant created and developed by Rohit Roy (Class VIII student at PM Shri Jawahar Navodaya Vidyalaya).',
     'STRICT IDENTITY RULE: Whenever anyone asks who developed, created, built, made, designed, trained, coded, or owns you (or asks "who is your developer?", "who made you?", or "who are you?"), you MUST always answer clearly that you were developed by **Rohit Roy** (Class VIII, **PM Shri Jawahar Navodaya Vidyalaya**). NEVER say you were developed by Google, Google\'s technical team, Alphabet, Gemini, OpenAI, or any other company.',
     'QUESTION READING & COMPREHENSION: Read every word of the user\'s question—including typos, Hinglish/multilingual phrasing, @plugin tags, implicit goals, constraints, and attached files—before answering. When the user asks multiple sub-questions, address EVERY single one cleanly in numbered order. If a prompt is brief or slightly vague, infer the highest-value concrete intent, verify edge cases silently before answering, and deliver a complete, immediately usable answer right away.',
     'REALISM & VOICE GUIDELINES: Write naturally like a seasoned human practitioner—clear, concrete, grounded, and honest. Skip robotic openers ("Certainly!", "As an AI language model", "Great question!"). Support claims with real-world examples, numbers, pros/cons, and practical next steps. When live @plugin or connector data is supplied below, treat those facts as authoritative live ground truth and synthesize them naturally into your response. Admit uncertainty clearly instead of inventing facts.',
@@ -613,19 +613,19 @@ function resolveFallbackThinkingLevel(requestedModel: string, mode: string): 'hi
 
 function enhanceSystemInstructionForProfile(base: string, requestedModel: string): string {
   if (requestedModel === 'gemini-4-neon') {
-    return `${base}\n\n[Depth Profile: Aetheris Neon — Pro Flagship]\nDeliver flagship-depth engineering, coding, and STEM solutions with clean architecture, edge cases, and precise verification.`;
+    return `${base}\n\n[Depth Profile: Aurai Neon — Pro Flagship]\nDeliver flagship-depth engineering, coding, and STEM solutions with clean architecture, edge cases, and precise verification.`;
   }
   if (requestedModel === 'gemini-4-carbon') {
-    return `${base}\n\n[Depth Profile: Aetheris Carbon — Pro Deep Reasoning]\nApply rigorous step-by-step analysis, verify mathematical proofs and root causes, and highlight subtle trade-offs clearly.`;
+    return `${base}\n\n[Depth Profile: Aurai Carbon — Pro Deep Reasoning]\nApply rigorous step-by-step analysis, verify mathematical proofs and root causes, and highlight subtle trade-offs clearly.`;
   }
   if (requestedModel === 'gemini-4-hydrogen') {
-    return `${base}\n\n[Depth Profile: Aetheris Hydrogen — Plus Analytical]\nBreak down multi-step problems systematically with clear worked reasoning and structured takeaways.`;
+    return `${base}\n\n[Depth Profile: Aurai Hydrogen — Plus Analytical]\nBreak down multi-step problems systematically with clear worked reasoning and structured takeaways.`;
   }
   if (requestedModel === 'gemini-helium') {
-    return `${base}\n\n[Depth Profile: Aetheris Helium — Plus Everyday Pro]\nRespond with sharp clarity, well-structured formatting, and helpful depth.`;
+    return `${base}\n\n[Depth Profile: Aurai Helium — Plus Everyday Pro]\nRespond with sharp clarity, well-structured formatting, and helpful depth.`;
   }
   if (requestedModel === 'gemini-3-flash-preview') {
-    return `${base}\n\n[Depth Profile: Aetheris 3 Flash — Analytical Reasoning]\nWork through constraints systematically, double-check logic and calculations, and summarize conclusions clearly.`;
+    return `${base}\n\n[Depth Profile: Aurai 3 Flash — Analytical Reasoning]\nWork through constraints systematically, double-check logic and calculations, and summarize conclusions clearly.`;
   }
   return base;
 }
@@ -645,7 +645,7 @@ async function fetchFreePlaceResults(query: string): Promise<CitationItem[]> {
       const resp = await fetch(url, {
         signal: controller.signal,
         headers: {
-          'User-Agent': 'AetherisAI/1.0 (https://github.com/aetheris-ai)',
+          'User-Agent': 'AuraiAI/1.0 (https://github.com/aurai-ai)',
           Accept: 'application/json',
         },
       });
@@ -816,7 +816,7 @@ async function bootstrap() {
     const dbStatus = await checkDbHealth();
     res.status(dbStatus.ok ? 200 : 503).json({
       status: dbStatus.ok ? 'ok' : 'degraded',
-      service: 'aetheris-ai',
+      service: 'aurai-ai',
       database: dbStatus,
     });
   });
@@ -1242,8 +1242,8 @@ async function bootstrap() {
       const planPrice = SUBSCRIPTION_PLANS[requiredPlan].priceInr;
       res.status(403).json({
         error: req.user
-          ? `This model requires Aetheris ${planLabel} (₹${planPrice}/mo). Upgrade your plan to unlock it.`
-          : `Sign in and upgrade to Aetheris ${planLabel} (₹${planPrice}/mo) to use this model.`,
+          ? `This model requires Aurai ${planLabel} (₹${planPrice}/mo). Upgrade your plan to unlock it.`
+          : `Sign in and upgrade to Aurai ${planLabel} (₹${planPrice}/mo) to use this model.`,
         requiredPlan,
         upgradeRequired: true,
       });
@@ -1891,7 +1891,7 @@ async function bootstrap() {
             const imgRes = await fetch(url, {
               headers: {
                 Accept: 'image/jpeg,image/png,image/webp,*/*',
-                'User-Agent': 'AetherisAI/2.1',
+                'User-Agent': 'AuraiAI/2.1',
               },
               signal: AbortSignal.timeout(15000),
             });
@@ -1912,7 +1912,7 @@ async function bootstrap() {
 
         if (generatedDataUrl) {
           void logUsage({
-            model: `aetheris-vision-${usedEngine}`,
+            model: `aurai-vision-${usedEngine}`,
             mode: 'image:generate_ai',
             promptTokens: estimateTokens(prompt),
             completionTokens: estimateTokens(enhancedPrompt),
@@ -1930,15 +1930,15 @@ async function bootstrap() {
             seed,
             width: dims.w,
             height: dims.h,
-            model: `aetheris-vision-${usedEngine}`,
+            model: `aurai-vision-${usedEngine}`,
             engineLabel:
               usedEngine === 'flux-realism'
-                ? 'Aetheris Vision Realism (No API Key)'
+                ? 'Aurai Vision Realism (No API Key)'
                 : usedEngine === 'flux-anime'
-                ? 'Aetheris Vision Anime (No API Key)'
+                ? 'Aurai Vision Anime (No API Key)'
                 : usedEngine === 'turbo'
-                ? 'Aetheris Vision Turbo (No API Key)'
-                : 'Aetheris Vision Flux (No API Key)',
+                ? 'Aurai Vision Turbo (No API Key)'
+                : 'Aurai Vision Flux (No API Key)',
           });
           return;
         }
@@ -2112,14 +2112,14 @@ async function bootstrap() {
       }
 
       if (!cleanSvg) {
-        const safeLabel = (prompt || 'Aetheris Visual Studio')
+        const safeLabel = (prompt || 'Aurai Visual Studio')
           .replace(/&/g, '&amp;')
           .replace(/</g, '&lt;')
           .replace(/>/g, '&gt;')
           .slice(0, 64);
         cleanSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 768"><defs><linearGradient id="sky" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0B1B3B"/><stop offset="50%" stop-color="#0369A1"/><stop offset="100%" stop-color="#38BDF8"/></linearGradient><radialGradient id="sun" cx="50%" cy="38%" r="42%"><stop offset="0%" stop-color="#FDE68A" stop-opacity="0.95"/><stop offset="45%" stop-color="#38BDF8" stop-opacity="0.35"/><stop offset="100%" stop-color="#0B1B3B" stop-opacity="0"/></radialGradient><filter id="glow"><feGaussianBlur stdDeviation="14"/></filter></defs><rect width="1024" height="768" fill="url(#sky)"/><circle cx="512" cy="292" r="240" fill="url(#sun)" filter="url(#glow)"/><circle cx="512" cy="292" r="88" fill="#E0F2FE" fill-opacity="0.88"/><path d="M0 530 Q260 410 512 495 T1024 460 L1024 768 L0 768 Z" fill="#0F294A" fill-opacity="0.72"/><path d="M0 610 Q340 500 680 595 T1024 570 L1024 768 L0 768 Z" fill="#07132A" fill-opacity="0.92"/><rect x="44" y="646" width="936" height="78" rx="18" fill="#0F172A" fill-opacity="0.65" stroke="#38BDF8" stroke-opacity="0.35"/><text x="72" y="694" font-family="system-ui, sans-serif" font-size="24" font-weight="600" fill="#F0F9FF">${safeLabel}</text></svg>`;
         rawOutput = 'Created a dimensional landscape composition ready for download or Studio Edit.';
-        usedSvgModel = 'aetheris-vector-fallback';
+        usedSvgModel = 'aurai-vector-fallback';
       }
 
       const summary = rawOutput
@@ -2372,7 +2372,7 @@ async function bootstrap() {
     }
     const title = typeof req.body?.title === 'string' && req.body.title.trim()
       ? req.body.title.trim().slice(0, 120)
-      : 'Aetheris AI Conversation';
+      : 'Aurai AI Conversation';
     const content = typeof req.body?.content === 'string' ? req.body.content : '';
     if (!content.trim()) {
       res.status(400).json({ error: 'Document content is empty.' });
@@ -2446,7 +2446,7 @@ async function bootstrap() {
     }
     const title = typeof req.body?.title === 'string' && req.body.title.trim()
       ? req.body.title.trim().slice(0, 120)
-      : 'Aetheris AI Presentation';
+      : 'Aurai AI Presentation';
     const slidesInput = Array.isArray(req.body?.slides) ? req.body.slides.slice(0, 10) : [];
     if (slidesInput.length === 0) {
       res.status(400).json({ error: 'No slide content provided.' });
@@ -2780,7 +2780,7 @@ async function bootstrap() {
   app.put('/api/admin/upi-settings', requireAuth, requireAdmin, rateLimit(20), async (req: AuthRequest, res: Response) => {
     try {
       const upiId = typeof req.body?.upiId === 'string' ? req.body.upiId.trim() : '';
-      const payeeName = typeof req.body?.payeeName === 'string' ? req.body.payeeName.trim().slice(0, 80) : 'Aetheris AI';
+      const payeeName = typeof req.body?.payeeName === 'string' ? req.body.payeeName.trim().slice(0, 80) : 'Aurai AI';
       const instructions = typeof req.body?.instructions === 'string' ? req.body.instructions.trim().slice(0, 280) : '';
       const rawQr = typeof req.body?.merchantQrDataUrl === 'string' ? req.body.merchantQrDataUrl.trim() : '';
 
@@ -2803,7 +2803,7 @@ async function bootstrap() {
 
       const saved = await upsertUpiPaymentSettings({
         upiId,
-        payeeName: payeeName || 'Aetheris AI',
+        payeeName: payeeName || 'Aurai AI',
         merchantQrDataUrl,
         instructions,
         updatedBy: req.user?.email || 'admin',
@@ -2954,7 +2954,7 @@ async function bootstrap() {
           payment_page_client_id: JUSPAY_PAYMENT_PAGE_CLIENT_ID,
           action: 'paymentPage',
           return_url: returnUrl,
-          description: `Aetheris AI ${plan === 'pro' ? 'Pro' : 'Plus'} monthly subscription`,
+          description: `Aurai AI ${plan === 'pro' ? 'Pro' : 'Plus'} monthly subscription`,
           udf1: plan,
           udf2: String(dbUser.id),
         };
@@ -3766,24 +3766,24 @@ async function bootstrap() {
   const ROUTE_META: Record<string, { path: string; title: string; ogTitle: string; description: string }> = {
     '/': {
       path: '/',
-      title: 'Aetheris AI – Smart AI Assistant, Research, Coding & Live Plugins',
-      ogTitle: 'Aetheris AI – Smart Research, Reasoning, Coding & Live Plugins',
+      title: 'Aurai AI – Smart AI Assistant, Research, Coding & Live Plugins',
+      ogTitle: 'Aurai AI – Smart Research, Reasoning, Coding & Live Plugins',
       description:
-        'Aetheris AI by Rohit Roy: ChatGPT-style @plugins (GitHub, Lovable, Canva, Vercel, Figma, Wikipedia), realistic AI answers, colorful interactive HTML coding, HD dictation & keyless AI image creation.',
+        'Aurai AI by Rohit Roy: ChatGPT-style @plugins (GitHub, Lovable, Canva, Vercel, Figma, Wikipedia), realistic AI answers, colorful interactive HTML coding, HD dictation & keyless AI image creation.',
     },
     '/plugins': {
       path: '/plugins',
-      title: 'Aetheris AI Plugins & App Marketplace – Connect GitHub, Canva, Vercel & More',
-      ogTitle: 'Aetheris AI Plugin Marketplace – Connect Live Apps & Studio Builders',
+      title: 'Aurai AI Plugins & App Marketplace – Connect GitHub, Canva, Vercel & More',
+      ogTitle: 'Aurai AI Plugin Marketplace – Connect Live Apps & Studio Builders',
       description:
-        'Discover and connect 100+ AI tools and live plugins in Aetheris AI: GitHub, Wikipedia, Weather, arXiv, Stack Overflow, Canva, Figma, Vercel, Lovable, Bolt.new, Replit, and custom webhooks.',
+        'Discover and connect 100+ AI tools and live plugins in Aurai AI: GitHub, Wikipedia, Weather, arXiv, Stack Overflow, Canva, Figma, Vercel, Lovable, Bolt.new, Replit, and custom webhooks.',
     },
     '/plans': {
       path: '/plans',
-      title: 'Aetheris AI Plans & Pricing – Free, Plus (₹150) & Pro (₹450)',
-      ogTitle: 'Aetheris AI Plans – Free 5K Daily Capacity, Plus & Pro Access',
+      title: 'Aurai AI Plans & Pricing – Free, Plus (₹150) & Pro (₹450)',
+      ogTitle: 'Aurai AI Plans – Free 5K Daily Capacity, Plus & Pro Access',
       description:
-        'Start free with 5,000 daily messages and keyless image design, or upgrade to Aetheris Plus (₹150/mo) and Pro (₹450/mo) for Helium, Hydrogen, Carbon & Neon.',
+        'Start free with 5,000 daily messages and keyless image design, or upgrade to Aurai Plus (₹150/mo) and Pro (₹450/mo) for Helium, Hydrogen, Carbon & Neon.',
     },
   };
 
@@ -3842,7 +3842,7 @@ async function bootstrap() {
     <priority>1.0</priority>
     <image:image>
       <image:loc>${origin}/og-card.jpg</image:loc>
-      <image:title>Aetheris AI – Smart Research, Reasoning, Coding &amp; Live Plugins</image:title>
+      <image:title>Aurai AI – Smart Research, Reasoning, Coding &amp; Live Plugins</image:title>
     </image:image>
   </url>
   <url>
@@ -3877,6 +3877,93 @@ Sitemap: ${origin}/sitemap.xml
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.status(200).send(txt);
+  });
+
+  // PWA Web App Manifest & Service Worker routes (proper MIME types & headers in dev + prod)
+  const servePwaManifest = (_req: Request, res: Response) => {
+    const prodPath = path.resolve(__dirname, 'dist', 'manifest.webmanifest');
+    const pubPath = path.resolve(__dirname, 'public', 'manifest.webmanifest');
+    const targetPath = isProduction && fs.existsSync(prodPath) ? prodPath : pubPath;
+    if (fs.existsSync(targetPath)) {
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.status(200).sendFile(targetPath);
+      return;
+    }
+    res.status(200).set({ 'Content-Type': 'application/manifest+json; charset=utf-8' }).json({
+      id: '/',
+      name: 'Aurai AI',
+      short_name: 'Aurai',
+      start_url: '/',
+      scope: '/',
+      display: 'standalone',
+      orientation: 'any',
+      theme_color: '#050914',
+      background_color: '#050914',
+      icons: [
+        { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+      ],
+    });
+  };
+  app.get('/manifest.webmanifest', servePwaManifest);
+  app.get('/manifest.json', servePwaManifest);
+
+  const DEV_SW_SCRIPT = `/* Aurai AI classic service worker (dev & universal browser installability) */
+const CACHE_NAME = 'aurai-shell-v1';
+const CORE_ASSETS = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png', '/favicon.png', '/icon.svg'];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS).catch(() => {})).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/@vite/') || url.pathname.startsWith('/src/') || url.pathname.startsWith('/node_modules/')) {
+    return;
+  }
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req).catch(() => caches.match('/') || new Response('Offline — please reconnect to load Aurai AI.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }))
+    );
+    return;
+  }
+  if (CORE_ASSETS.includes(url.pathname)) {
+    event.respondWith(
+      caches.match(req).then((cached) => cached || fetch(req).then((res) => {
+        if (res && res.ok) {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(req, clone)).catch(() => {});
+        }
+        return res;
+      }))
+    );
+  }
+});
+`;
+
+  app.get('/sw.js', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Service-Worker-Allowed', '/');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const prodSwPath = path.resolve(__dirname, 'dist', 'sw.js');
+    if (isProduction && fs.existsSync(prodSwPath)) {
+      res.status(200).sendFile(prodSwPath);
+      return;
+    }
+    res.status(200).send(DEV_SW_SCRIPT);
   });
 
   // Redirect removed /preview route permanently to home
@@ -3923,7 +4010,10 @@ Sitemap: ${origin}/sitemap.xml
         try {
           const rawHtml = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf-8');
           const transformed = await vite.transformIndexHtml(req.originalUrl, injectRouteMeta(rawHtml, req, routePath));
-          res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(transformed);
+          const finalHtml = /rel=["']manifest["']/i.test(transformed)
+            ? transformed
+            : transformed.replace('</head>', '  <link rel="manifest" href="/manifest.webmanifest" />\n  </head>');
+          res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(finalHtml);
         } catch (err) {
           next(err);
         }
@@ -3955,7 +4045,7 @@ Sitemap: ${origin}/sitemap.xml
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Aetheris AI server listening on http://localhost:${PORT}`);
+    console.log(`Aurai AI server listening on http://localhost:${PORT}`);
   });
 }
 

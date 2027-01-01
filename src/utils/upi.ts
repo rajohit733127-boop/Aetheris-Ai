@@ -15,7 +15,7 @@ export function buildUpiDeepLink(params: {
   if (!isValidUpiId(cleanId)) return '';
   const query = new URLSearchParams({
     pa: cleanId,
-    pn: (params.payeeName || 'Aetheris AI').trim().slice(0, 60),
+    pn: (params.payeeName || 'Aurai AI').trim().slice(0, 60),
     am: String(Math.max(1, Math.round(params.amountInr))),
     cu: 'INR',
     tn: params.note.trim().slice(0, 80),

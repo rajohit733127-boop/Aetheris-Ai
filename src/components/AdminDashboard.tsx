@@ -172,7 +172,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="relative overflow-hidden rounded-2xl border border-[#0B1B3B]/10 bg-[#050914] p-4 text-white shadow-lg sm:rounded-3xl sm:p-5 dark:border-white/10">
           <img
             src="/aetheris-banner.jpg"
-            alt="Aetheris AI banner"
+            alt="Aurai AI banner"
             referrerPolicy="no-referrer"
             className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-85"
           />

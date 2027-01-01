@@ -233,7 +233,7 @@ export const paymentSettings = pgTable('payment_settings', {
   id: serial('id').primaryKey(),
   key: text('key').notNull().unique().default('default'),
   upiId: text('upi_id').notNull().default(''),
-  payeeName: text('payee_name').notNull().default('Aetheris AI'),
+  payeeName: text('payee_name').notNull().default('Aurai AI'),
   merchantQrDataUrl: text('merchant_qr_data_url'),
   instructions: text('instructions').notNull().default(''),
   updatedBy: text('updated_by'),

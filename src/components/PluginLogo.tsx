@@ -139,7 +139,7 @@ export const PluginLogo: React.FC<PluginLogoProps> = ({
   const hostname = useMemo(() => getHostname(website), [website]);
   const [sourceIdx, setSourceIdx] = useState(0);
   const sources = useMemo(() => {
-    if (!hostname || hostname === 'aetheris.ai' || hostname === 'example.com') return [];
+    if (!hostname || hostname === 'aurai.ai' || hostname === 'example.com') return [];
     return [
       `https://www.google.com/s2/favicons?domain=${encodeURIComponent(hostname)}&sz=128`,
       `https://icons.duckduckgo.com/ip3/${encodeURIComponent(hostname)}.ico`,

@@ -321,7 +321,7 @@ export const ImageDesignCard: React.FC<ImageDesignCardProps> = ({
     const url = canvas.toDataURL(mime, format === 'jpeg' ? 0.94 : undefined);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `aetheris-${isGeneratedAi ? 'ai-image' : 'redesigned'}.${format === 'jpeg' ? 'jpg' : 'png'}`;
+    a.download = `aurai-${isGeneratedAi ? 'ai-image' : 'redesigned'}.${format === 'jpeg' ? 'jpg' : 'png'}`;
     a.click();
     onNotify(`Downloaded ${format.toUpperCase()} image.`, 'success');
   };
@@ -351,7 +351,7 @@ export const ImageDesignCard: React.FC<ImageDesignCardProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'aetheris-design.svg';
+    a.download = 'aurai-design.svg';
     a.click();
     URL.revokeObjectURL(url);
     onNotify('Downloaded SVG artwork.', 'success');
@@ -373,7 +373,7 @@ export const ImageDesignCard: React.FC<ImageDesignCardProps> = ({
       const pngUrl = canvas.toDataURL('image/png');
       const a = document.createElement('a');
       a.href = pngUrl;
-      a.download = 'aetheris-design.png';
+      a.download = 'aurai-design.png';
       a.click();
       onNotify('Downloaded high-resolution PNG.', 'success');
     };

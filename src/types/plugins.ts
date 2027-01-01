@@ -93,7 +93,7 @@ export const APP_CONNECTOR_TEMPLATES: AppConnectorTemplate[] = [
     name: 'n8n Workflow',
     description: 'Run your own custom AI automations, databases, and bots from chat.',
     method: 'POST',
-    placeholderUrl: 'https://your-n8n-host.com/webhook/aetheris',
+    placeholderUrl: 'https://your-n8n-host.com/webhook/aurai',
     triggerKeyword: 'workflow',
     authHeaderName: 'X-API-Key',
     accent: 'from-rose-500 to-pink-600',
@@ -132,7 +132,7 @@ export const BUILT_IN_PLUGINS: BuiltInPluginMeta[] = [
   {
     id: 'weather',
     name: 'Open-Meteo Weather',
-    developer: 'Aetheris Built-In',
+    developer: 'Aurai Built-In',
     category: 'Live Data',
     tagline: 'Real-time temperature, humidity, wind, feels-like, and daily range for any city.',
     examplePrompt: 'What is the weather in Kolkata right now?',
@@ -144,7 +144,7 @@ export const BUILT_IN_PLUGINS: BuiltInPluginMeta[] = [
   {
     id: 'github',
     name: 'GitHub Explorer',
-    developer: 'Aetheris Built-In',
+    developer: 'Aurai Built-In',
     category: 'Developer',
     tagline: 'Search live open-source repositories, stars, languages, and project descriptions.',
     examplePrompt: 'Search GitHub repositories for react tailwind dashboard',
@@ -156,7 +156,7 @@ export const BUILT_IN_PLUGINS: BuiltInPluginMeta[] = [
   {
     id: 'wikipedia',
     name: 'Wikipedia',
-    developer: 'Aetheris Built-In',
+    developer: 'Aurai Built-In',
     category: 'Knowledge',
     tagline: 'Verified encyclopedia summaries, timelines, and source links straight from Wikipedia.',
     examplePrompt: 'Tell me about Chandrayaan-3 from Wikipedia',
@@ -168,7 +168,7 @@ export const BUILT_IN_PLUGINS: BuiltInPluginMeta[] = [
   {
     id: 'packages',
     name: 'npm & PyPI Finder',
-    developer: 'Aetheris Built-In',
+    developer: 'Aurai Built-In',
     category: 'Developer',
     tagline: 'Look up exact latest package versions, descriptions, and install commands on npm or PyPI.',
     examplePrompt: 'Check npm package lucide-react',
@@ -180,7 +180,7 @@ export const BUILT_IN_PLUGINS: BuiltInPluginMeta[] = [
   {
     id: 'currency',
     name: 'Currency Exchange',
-    developer: 'Aetheris Built-In',
+    developer: 'Aurai Built-In',
     category: 'Finance',
     tagline: 'Live foreign exchange conversions across INR, USD, EUR, GBP, JPY, AED, BDT, and more.',
     examplePrompt: 'Convert 150 USD to INR',
@@ -191,7 +191,7 @@ export const BUILT_IN_PLUGINS: BuiltInPluginMeta[] = [
   {
     id: 'worldtime',
     name: 'World Clock',
-    developer: 'Aetheris Built-In',
+    developer: 'Aurai Built-In',
     category: 'Productivity',
     tagline: 'Accurate current local time, date, and timezone offset for any city on Earth.',
     examplePrompt: 'What time is it in London right now?',
@@ -202,7 +202,7 @@ export const BUILT_IN_PLUGINS: BuiltInPluginMeta[] = [
   {
     id: 'dictionary',
     name: 'Dictionary & Vocab',
-    developer: 'Aetheris Built-In',
+    developer: 'Aurai Built-In',
     category: 'Study',
     tagline: 'Live definitions, phonetics, parts of speech, synonyms, and real example sentences.',
     examplePrompt: 'Define the word "ephemeral" with examples',
@@ -213,7 +213,7 @@ export const BUILT_IN_PLUGINS: BuiltInPluginMeta[] = [
   {
     id: 'hackernews',
     name: 'Hacker News',
-    developer: 'Aetheris Built-In',
+    developer: 'Aurai Built-In',
     category: 'Developer',
     tagline: 'Search live tech news, developer discussions, and trending launches from Hacker News.',
     examplePrompt: 'Hacker News stories about AI web apps',
@@ -224,7 +224,7 @@ export const BUILT_IN_PLUGINS: BuiltInPluginMeta[] = [
   {
     id: 'books',
     name: 'Open Library Books',
-    developer: 'Aetheris Built-In',
+    developer: 'Aurai Built-In',
     category: 'Study',
     tagline: 'Discover real books, authors, publish years, and reading suggestions via Open Library.',
     examplePrompt: 'Find books about astrophysics on Open Library',
@@ -235,7 +235,7 @@ export const BUILT_IN_PLUGINS: BuiltInPluginMeta[] = [
   {
     id: 'countries',
     name: 'Country Atlas',
-    developer: 'Aetheris Built-In',
+    developer: 'Aurai Built-In',
     category: 'Knowledge',
     tagline: 'Live capital, population, languages, currencies, and region facts for any country.',
     examplePrompt: 'Country facts about Japan',
@@ -246,7 +246,7 @@ export const BUILT_IN_PLUGINS: BuiltInPluginMeta[] = [
   {
     id: 'holidays',
     name: 'Public Holidays',
-    developer: 'Aetheris Built-In',
+    developer: 'Aurai Built-In',
     category: 'Productivity',
     tagline: 'Look up official public holidays for India, US, UK, Japan, and 100+ countries.',
     examplePrompt: 'Public holidays in US for 2026',
@@ -257,9 +257,9 @@ export const BUILT_IN_PLUGINS: BuiltInPluginMeta[] = [
   {
     id: 'url-reader',
     name: 'Web Link Reader',
-    developer: 'Aetheris Built-In',
+    developer: 'Aurai Built-In',
     category: 'Productivity',
-    tagline: 'Paste any public HTTPS link in chat so Aetheris can read, analyze, and summarize it.',
+    tagline: 'Paste any public HTTPS link in chat so Aurai can read, analyze, and summarize it.',
     examplePrompt: 'Summarize https://example.com',
     actionPrompts: ['Summarize https://example.com'],
     keyless: true,
@@ -268,7 +268,7 @@ export const BUILT_IN_PLUGINS: BuiltInPluginMeta[] = [
   {
     id: 'calculator',
     name: 'Exact Calculator',
-    developer: 'Aetheris Built-In',
+    developer: 'Aurai Built-In',
     category: 'Study',
     tagline: 'Deterministic arithmetic solver for expressions in your message—zero guessing.',
     examplePrompt: 'Calculate (145 * 18) + 275 / 5',

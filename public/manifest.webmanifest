@@ -1,0 +1,76 @@
+{
+  "id": "/",
+  "name": "Aurai AI",
+  "short_name": "Aurai",
+  "description": "Fast AI chat, reasoning, coding, live @plugins, voice dictation, and keyless image design assistant by Rohit Roy.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "any",
+  "lang": "en-IN",
+  "dir": "ltr",
+  "theme_color": "#050914",
+  "background_color": "#050914",
+  "prefer_related_applications": false,
+  "categories": ["productivity", "education", "utilities"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/og-card.jpg",
+      "sizes": "1200x630",
+      "type": "image/jpeg",
+      "form_factor": "wide",
+      "label": "Aurai AI workspace with multi-model chat, plugins, and image design"
+    },
+    {
+      "src": "/aetheris-banner.jpg",
+      "sizes": "1376x768",
+      "type": "image/jpeg",
+      "form_factor": "wide",
+      "label": "Aurai AI visual design and research assistant"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "New Chat",
+      "short_name": "Chat",
+      "description": "Start a new conversation with Aurai AI",
+      "url": "/",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Plugins & Apps",
+      "short_name": "Plugins",
+      "description": "Browse and connect live apps and studio tools",
+      "url": "/plugins",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Plans & Billing",
+      "short_name": "Plans",
+      "description": "View Free, Plus, and Pro model access",
+      "url": "/plans",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

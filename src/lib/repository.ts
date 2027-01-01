@@ -1236,7 +1236,7 @@ export async function getUpiPaymentSettings() {
       if (!row) {
         return {
           upiId: '',
-          payeeName: 'Aetheris AI',
+          payeeName: 'Aurai AI',
           merchantQrDataUrl: null as string | null,
           instructions: '',
           configured: false,
@@ -1246,7 +1246,7 @@ export async function getUpiPaymentSettings() {
       }
       return {
         upiId: row.upiId,
-        payeeName: row.payeeName || 'Aetheris AI',
+        payeeName: !row.payeeName || row.payeeName === 'Aetheris AI' ? 'Aurai AI' : row.payeeName,
         merchantQrDataUrl: row.merchantQrDataUrl ?? null,
         instructions: row.instructions || '',
         configured: Boolean(row.upiId.trim() || row.merchantQrDataUrl),
@@ -1258,7 +1258,7 @@ export async function getUpiPaymentSettings() {
     console.error('getUpiPaymentSettings fallback:', error);
     return {
       upiId: '',
-      payeeName: 'Aetheris AI',
+      payeeName: 'Aurai AI',
       merchantQrDataUrl: null as string | null,
       instructions: '',
       configured: false,

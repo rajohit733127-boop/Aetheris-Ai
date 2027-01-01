@@ -24,7 +24,7 @@ export function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(trimmed.length / 4));
 }
 
-export function sanitizeFilename(name: string, fallback = 'aetheris-chat'): string {
+export function sanitizeFilename(name: string, fallback = 'aurai-chat'): string {
   const cleaned = name
     .toLowerCase()
     .replace(/[^a-z0-9\-_]+/g, '-')
@@ -45,7 +45,7 @@ export function buildExportText(
   messages: Pick<ChatMessage, 'role' | 'content' | 'thinking' | 'model' | 'createdAt'>[],
 ): string {
   const lines: string[] = [
-    `Aetheris AI — ${title || 'Conversation'}`,
+    `Aurai AI — ${title || 'Conversation'}`,
     `Exported: ${new Date().toISOString()}`,
     `Credit: Made by Rohit Roy`,
     '='.repeat(64),
@@ -54,7 +54,7 @@ export function buildExportText(
 
   for (const msg of messages) {
     const speaker =
-      msg.role === 'user' ? 'User' : msg.role === 'assistant' ? 'Aetheris AI' : 'System';
+      msg.role === 'user' ? 'User' : msg.role === 'assistant' ? 'Aurai AI' : 'System';
     const meta = msg.model ? ` (${msg.model})` : '';
     lines.push(`[${speaker}${meta}]`);
     if (msg.thinking) {
@@ -145,8 +145,8 @@ export function buildSlidesFromMessages(
 ): Array<{ heading: string; body: string }> {
   const slides: Array<{ heading: string; body: string }> = [
     {
-      heading: title || 'Aetheris AI Briefing',
-      body: 'Generated from Aetheris AI · Made by Rohit Roy',
+      heading: title || 'Aurai AI Briefing',
+      body: 'Generated from Aurai AI · Made by Rohit Roy',
     },
   ];
 

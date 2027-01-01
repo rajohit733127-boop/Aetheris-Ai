@@ -248,7 +248,7 @@ export const CodeBlock: React.FC<{ className?: string; children?: React.ReactNod
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `aetheris-creation.${ext}`;
+    a.download = `aurai-creation.${ext}`;
     a.click();
     URL.revokeObjectURL(url);
   };

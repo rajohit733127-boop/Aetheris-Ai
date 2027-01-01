@@ -1197,7 +1197,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               ? 'Listening...'
               : selectedMode === 'image'
               ? 'Describe any photo, poster, or illustration (keyless HD)...'
-              : 'Message Aetheris or type @ to invoke a plugin (e.g. @github, @canva, @lovable)...'
+              : 'Message Aurai or type @ to invoke a plugin (e.g. @github, @canva, @lovable)...'
           }
           aria-label="Message input"
           className="min-h-[40px] w-full resize-none bg-transparent px-3.5 pt-2.5 pb-1 text-[14px] leading-snug text-[#0B1B3B] placeholder-[#6F84A6] focus:outline-none sm:min-h-[54px] sm:px-5 sm:pt-4 sm:pb-2 sm:text-[15px] sm:leading-relaxed dark:text-white dark:placeholder-slate-400"
@@ -1350,7 +1350,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       </div>
       <p className="mt-1 flex items-center justify-center gap-1 px-1 text-center text-[9.5px] leading-snug text-[#647899] sm:mt-2 sm:gap-1.5 sm:px-2 sm:text-[11px] dark:text-slate-400">
         <AetherisLogo size={14} showText={false} className="shrink-0" />
-        <span className="hidden sm:inline">Aetheris AI can make mistakes. Verify important details. · </span>
+        <span className="hidden sm:inline">Aurai AI can make mistakes. Verify important details. · </span>
         <span className="font-semibold text-[#1D4ED8] dark:text-sky-300">Made by Rohit Roy</span>
         <span className="text-[#4A5D80] dark:text-slate-300"> · PM Shri JNV, Class VIII</span>
       </p>
@@ -1369,7 +1369,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           >
             <img
               src="/aetheris-banner.jpg"
-              alt="Aetheris AI banner with glowing cyan, blue, and violet aurora waves"
+              alt="Aurai AI banner with glowing cyan, blue, and violet aurora waves"
               className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-90"
             />
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#050914]/94 via-[#050914]/70 to-[#050914]/25" />
@@ -1853,7 +1853,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="inline-flex items-center gap-2 text-sm font-medium text-[#4A5D80] dark:text-slate-300">
                               <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" />
-                              {selectedMode === 'image' ? 'Designing artwork...' : 'Aetheris is thinking...'}
+                              {selectedMode === 'image' ? 'Designing artwork...' : 'Aurai is thinking...'}
                             </div>
                             <button
                               type="button"

@@ -29,7 +29,7 @@ export const AetherisLogo: React.FC<AetherisLogoProps> = ({
         )}
         <img
           src="/icon-192.png"
-          alt="Aetheris AI logo"
+          alt="Aurai AI logo"
           width={size}
           height={size}
           draggable={false}
@@ -38,7 +38,7 @@ export const AetherisLogo: React.FC<AetherisLogoProps> = ({
       </span>
       {showText && (
         <span className="font-display text-[17.5px] font-bold tracking-[-0.025em] bg-gradient-to-r from-[#0B1B3B] via-[#1D4ED8] to-[#6D28D9] bg-clip-text text-transparent dark:from-white dark:via-sky-200 dark:to-violet-300">
-          Aetheris
+          Aurai
         </span>
       )}
     </span>

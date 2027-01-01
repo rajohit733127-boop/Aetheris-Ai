@@ -70,7 +70,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="relative overflow-hidden rounded-2xl border border-[#0B1B3B]/10 bg-[#050914] p-5 text-white shadow-lg sm:rounded-3xl sm:p-6 dark:border-white/10">
           <img
             src="/aetheris-banner.jpg"
-            alt="Aetheris AI banner"
+            alt="Aurai AI banner"
             className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-85"
           />
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#050914]/92 via-[#050914]/65 to-transparent" />
@@ -214,7 +214,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               rows={3}
               value={draft.systemInstruction}
               onChange={(e) => setDraft({ ...draft, systemInstruction: e.target.value })}
-              placeholder="Tell Aetheris how to tailor tone, depth, or formatting across conversations..."
+              placeholder="Tell Aurai how to tailor tone, depth, or formatting across conversations..."
               className="mt-1.5 w-full rounded-xl border border-[#0B1B3B]/12 bg-[#F6F9FD] px-3.5 py-2.5 text-sm text-[#0B1B3B] placeholder-[#7B8EAD] focus:border-[#1D4ED8] focus:outline-none dark:border-slate-700 dark:bg-[#101C31] dark:text-white"
             />
           </div>
@@ -336,10 +336,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <div>
                 <h2 className="font-display text-base font-semibold text-[#0B1B3B] dark:text-white">
-                  Install Aetheris App
+                  Install Aurai App
                 </h2>
                 <p className="mt-0.5 text-xs leading-relaxed text-[#4A5D80] dark:text-slate-400">
-                  Add Aetheris to your home screen or desktop for faster launch and offline app shell support.
+                  Add Aurai to your home screen or desktop for faster launch and offline app shell support.
                 </p>
               </div>
             </div>

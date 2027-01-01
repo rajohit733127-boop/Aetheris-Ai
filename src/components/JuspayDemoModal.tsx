@@ -37,7 +37,7 @@ export const JuspayDemoModal: React.FC<JuspayDemoModalProps> = ({
   const [demoOutcome, setDemoOutcome] = useState<DemoOutcome>('idle');
 
   const amountInr = selectedPlan === 'pro' ? 450 : 150;
-  const planName = selectedPlan === 'pro' ? 'Aetheris Pro' : 'Aetheris Plus';
+  const planName = selectedPlan === 'pro' ? 'Aurai Pro' : 'Aurai Plus';
 
   return (
     <AnimatePresence>
@@ -92,7 +92,7 @@ export const JuspayDemoModal: React.FC<JuspayDemoModalProps> = ({
                     </span>
                   </div>
                   <div className="text-[11.5px] text-sky-100/85">
-                    Merchant: Aetheris AI · Order JP-DEMO-{selectedPlan.toUpperCase()}
+                    Merchant: Aurai AI · Order JP-DEMO-{selectedPlan.toUpperCase()}
                   </div>
                 </div>
               </div>

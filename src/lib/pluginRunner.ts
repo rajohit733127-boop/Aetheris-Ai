@@ -242,7 +242,7 @@ export async function runWikipediaPlugin(promptText: string): Promise<PluginExec
   try {
     const searchRes = await fetchWithTimeout(
       `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(rawTopic)}&format=json&srlimit=1`,
-      { headers: { 'User-Agent': 'AetherisAI/1.0' } },
+      { headers: { 'User-Agent': 'AuraiAI/1.0' } },
     );
     if (!searchRes.ok) return null;
     const searchJson = (await searchRes.json()) as {
@@ -253,7 +253,7 @@ export async function runWikipediaPlugin(promptText: string): Promise<PluginExec
 
     const sumRes = await fetchWithTimeout(
       `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`,
-      { headers: { 'User-Agent': 'AetherisAI/1.0' } },
+      { headers: { 'User-Agent': 'AuraiAI/1.0' } },
     );
     if (!sumRes.ok) return null;
     const sumJson = (await sumRes.json()) as {
@@ -358,7 +358,7 @@ export async function runUrlReaderPlugin(promptText: string): Promise<PluginExec
 
   try {
     const res = await fetchWithTimeout(check.url.toString(), {
-      headers: { 'User-Agent': 'AetherisAI-Reader/1.0', Accept: 'text/html,text/plain,application/json' },
+      headers: { 'User-Agent': 'AuraiAI-Reader/1.0', Accept: 'text/html,text/plain,application/json' },
     });
     if (!res.ok) return null;
     const ct = (res.headers.get('content-type') || '').toLowerCase();
@@ -415,7 +415,7 @@ export async function runCustomWebhookPlugin(
   }
 
   const headers: Record<string, string> = {
-    'User-Agent': 'AetherisAI-Plugin/1.0',
+    'User-Agent': 'AuraiAI-Plugin/1.0',
     Accept: 'application/json, text/plain;q=0.9',
   };
   if (plugin.authHeaderName && plugin.authHeaderValue && /^[a-zA-Z0-9-]{2,64}$/.test(plugin.authHeaderName.trim())) {
@@ -435,7 +435,7 @@ export async function runCustomWebhookPlugin(
       target = u.toString();
     } else {
       headers['Content-Type'] = 'application/json';
-      init.body = JSON.stringify({ query: promptText.slice(0, 1200), source: 'aetheris-ai' });
+      init.body = JSON.stringify({ query: promptText.slice(0, 1200), source: 'aurai-ai' });
     }
     const res = await fetchWithTimeout(target, init, 6000);
     const bodyText = (await res.text()).slice(0, 1400).trim();
@@ -479,7 +479,7 @@ export async function runGitHubPlugin(promptText: string): Promise<PluginExecuti
   try {
     const res = await fetchWithTimeout(
       `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&order=desc&per_page=4`,
-      { headers: { 'User-Agent': 'AetherisAI/1.0', Accept: 'application/vnd.github+json' } },
+      { headers: { 'User-Agent': 'AuraiAI/1.0', Accept: 'application/vnd.github+json' } },
     );
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -584,7 +584,7 @@ export async function runBooksPlugin(promptText: string): Promise<PluginExecutio
   try {
     const res = await fetchWithTimeout(
       `https://openlibrary.org/search.json?q=${encodeURIComponent(query)}&limit=4&fields=title,author_name,first_publish_year,key`,
-      { headers: { 'User-Agent': 'AetherisAI/1.0' } },
+      { headers: { 'User-Agent': 'AuraiAI/1.0' } },
     );
     if (!res.ok) return null;
     const data = (await res.json()) as {

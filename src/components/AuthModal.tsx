@@ -128,7 +128,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <div className="relative h-24 w-full overflow-hidden bg-[#050914]">
               <img
                 src="/aetheris-banner.jpg"
-                alt="Aetheris AI banner"
+                alt="Aurai AI banner"
                 className="h-full w-full object-cover object-right opacity-90"
               />
               <div className="absolute inset-0 bg-gradient-to-r from-[#050914]/90 via-[#050914]/55 to-transparent" />
