@@ -7,6 +7,15 @@ export const ai = new GoogleGenAI({
   },
 });
 
+// Audio transcription requires v1beta (@google/genai 3.0+ defaults to v1).
+export const audioAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: {
+    headers: { 'User-Agent': 'aistudio-build' },
+  },
+});
+
 export type SubscriptionPlan = 'free' | 'plus' | 'pro';
 
 export interface PlanDefinition {
@@ -28,9 +37,9 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionPlan, PlanDefinition> = {
     tagline: 'Fast everyday AI chat, coding, search, and image design.',
     features: [
       'Aetheris Flash Lite, 3 Flash, 3.1 Flash Lite & 3.5 Flash',
-      'Reasoning, Coding, Study, Search, Maps & Design modes',
-      'Web Speech voice input & instant in-chat search',
-      'Cloud-synced conversations & folders',
+      'Up to 5,000 daily messages across Free models + keyless image design',
+      'Reasoning, Coding, Study, Search, Maps & Plugins',
+      'Web Speech voice input & cloud-synced conversations',
     ],
     models: [
       { modelId: 'gemini-3.5-flash-lite', displayName: 'Aetheris Flash Lite' },
@@ -46,10 +55,10 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionPlan, PlanDefinition> = {
     billingCycle: 'month',
     tagline: 'Unlock Helium & Hydrogen for smarter daily speed and reasoning.',
     features: [
-      'Everything in Free',
+      'Everything in Free + 10,000 daily Plus messages',
       'Aetheris Helium — balanced speed & deep insight',
       'Aetheris Hydrogen — high-depth analytical workflows',
-      'Priority routing & higher daily usage limits',
+      '300 daily Deep Research runs & priority routing',
     ],
     models: [
       { modelId: 'gemini-helium', displayName: 'Aetheris Helium', highlight: 'Plus' },
@@ -64,9 +73,9 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionPlan, PlanDefinition> = {
     tagline: 'Full flagship access including Carbon & Neon for maximum intelligence.',
     features: [
       'Everything in Plus (includes Helium & Hydrogen)',
-      'Aetheris Carbon — deep reasoning, math & architecture',
-      'Aetheris Neon — flagship intelligence & complex coding',
-      'Highest daily limits & priority fallback reliability',
+      'Aetheris Carbon & Neon — flagship reasoning & coding',
+      '25,000 daily Pro messages + 200 Deep Research Max runs',
+      'Highest throughput headroom & priority fallback reliability',
     ],
     models: [
       { modelId: 'gemini-4-carbon', displayName: 'Aetheris Carbon', highlight: 'Pro' },
@@ -89,7 +98,7 @@ export const DEFAULT_MODEL_CONFIGS = [
     tier: 'fast',
     requiredPlan: 'free' as SubscriptionPlan,
     enabled: true,
-    dailyLimit: 2000,
+    dailyLimit: 5000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -102,7 +111,7 @@ export const DEFAULT_MODEL_CONFIGS = [
     tier: 'standard',
     requiredPlan: 'free' as SubscriptionPlan,
     enabled: true,
-    dailyLimit: 1500,
+    dailyLimit: 4000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -115,7 +124,7 @@ export const DEFAULT_MODEL_CONFIGS = [
     tier: 'fast',
     requiredPlan: 'free' as SubscriptionPlan,
     enabled: true,
-    dailyLimit: 2000,
+    dailyLimit: 5000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -128,7 +137,7 @@ export const DEFAULT_MODEL_CONFIGS = [
     tier: 'standard',
     requiredPlan: 'free' as SubscriptionPlan,
     enabled: true,
-    dailyLimit: 1500,
+    dailyLimit: 4000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -141,7 +150,7 @@ export const DEFAULT_MODEL_CONFIGS = [
     tier: 'paid',
     requiredPlan: 'plus' as SubscriptionPlan,
     enabled: true,
-    dailyLimit: 2500,
+    dailyLimit: 10000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -154,7 +163,7 @@ export const DEFAULT_MODEL_CONFIGS = [
     tier: 'paid',
     requiredPlan: 'plus' as SubscriptionPlan,
     enabled: true,
-    dailyLimit: 2500,
+    dailyLimit: 10000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -167,7 +176,7 @@ export const DEFAULT_MODEL_CONFIGS = [
     tier: 'paid',
     requiredPlan: 'pro' as SubscriptionPlan,
     enabled: true,
-    dailyLimit: 5000,
+    dailyLimit: 25000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -180,7 +189,7 @@ export const DEFAULT_MODEL_CONFIGS = [
     tier: 'paid',
     requiredPlan: 'pro' as SubscriptionPlan,
     enabled: true,
-    dailyLimit: 5000,
+    dailyLimit: 25000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -193,7 +202,7 @@ export const DEFAULT_MODEL_CONFIGS = [
     tier: 'paid',
     requiredPlan: 'plus' as SubscriptionPlan,
     enabled: true,
-    dailyLimit: 100,
+    dailyLimit: 300,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -206,7 +215,7 @@ export const DEFAULT_MODEL_CONFIGS = [
     tier: 'paid',
     requiredPlan: 'pro' as SubscriptionPlan,
     enabled: true,
-    dailyLimit: 60,
+    dailyLimit: 200,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,

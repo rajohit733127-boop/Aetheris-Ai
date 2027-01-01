@@ -1,5 +1,7 @@
 User-agent: *
 Allow: /
+Allow: /plugins
+Allow: /plans
 Allow: /favicon.png
 Allow: /apple-touch-icon.png
 Allow: /icon-192.png
@@ -12,5 +14,6 @@ Allow: /aetheris-banner.jpg
 Allow: /og-card.jpg
 Allow: /google51237cb3bccd377a.html
 Disallow: /api/
+Disallow: /admin
 
 Sitemap: https://ais-pre-v5fxfm3a3wu4c6hco675ys-58416943397.asia-southeast1.run.app/sitemap.xml

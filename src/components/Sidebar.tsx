@@ -15,6 +15,7 @@ import {
   LogIn,
   X,
   Crown,
+  Plug,
 } from 'lucide-react';
 import { AetherisLogo } from './AetherisLogo';
 import type { AppUser, AppView, ConversationItem, FolderItem, SubscriptionPlan } from '../types/app';
@@ -29,6 +30,7 @@ interface SidebarProps {
   activeConversationId: number | null;
   user: AppUser | null;
   subscriptionPlan?: SubscriptionPlan;
+  activePluginsCount?: number;
   isAuthenticated: boolean;
   onToggleCollapse: () => void;
   onCloseMobile: () => void;
@@ -53,6 +55,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeConversationId,
   user,
   subscriptionPlan = 'free',
+  activePluginsCount = 0,
   isAuthenticated,
   onToggleCollapse,
   onCloseMobile,
@@ -88,6 +91,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const navItems: Array<{ id: AppView; label: string; icon: React.ReactNode; badge?: string }> = [
     { id: 'chat', label: 'Chat', icon: <MessageSquare className="h-4 w-4 shrink-0" /> },
+    {
+      id: 'plugins',
+      label: 'Plugins',
+      icon: <Plug className="h-4 w-4 shrink-0 text-emerald-500 dark:text-emerald-300" />,
+      badge: activePluginsCount > 0 ? String(activePluginsCount) : undefined,
+    },
     {
       id: 'billing',
       label: 'Plans & Billing',
@@ -176,7 +185,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {!collapsed && item.badge && (
                 <span
                   className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                    subscriptionPlan === 'pro'
+                    item.id === 'plugins'
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : subscriptionPlan === 'pro'
                       ? 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-200'
                       : subscriptionPlan === 'plus'
                       ? 'bg-sky-500/20 text-sky-700 dark:text-sky-200'

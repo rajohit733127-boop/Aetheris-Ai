@@ -59,6 +59,12 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  .plugin-card-gpu {
+    content-visibility: auto;
+    contain-intrinsic-size: 210px;
+    will-change: transform;
+  }
 }
 
 /* Markdown & code block typography */

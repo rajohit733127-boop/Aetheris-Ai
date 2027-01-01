@@ -11,6 +11,7 @@ import {
   MessageSquare,
   Settings,
   Crown,
+  Plug,
 } from 'lucide-react';
 import {
   authFetch,
@@ -26,6 +27,7 @@ import { AetherisLogo } from './components/AetherisLogo';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
 import { PricingView } from './components/PricingView';
+import { PluginsView } from './components/PluginsView';
 import { SettingsView } from './components/SettingsView';
 import { AdminDashboard } from './components/AdminDashboard';
 import { SemanticSearchModal } from './components/SemanticSearchModal';
@@ -53,6 +55,7 @@ import {
 } from './types/app';
 import { buildConversationTitle, buildSlidesFromMessages } from './utils/chatUtils';
 import { detectImageIntent, type ImageDesignPayload } from './utils/imageEditor';
+import { loadPluginState, savePluginState, type PluginState } from './types/plugins';
 
 const FALLBACK_MODELS: ModelConfigItem[] = [
   {
@@ -61,7 +64,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
     description: 'Fast everyday responses with Reasoning, Coding, Search, Maps, and Design modes.',
     tier: 'fast',
     enabled: true,
-    dailyLimit: 2000,
+    dailyLimit: 5000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -73,7 +76,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
     description: 'Fast, reliable reasoning model for coding, study, and analysis.',
     tier: 'standard',
     enabled: true,
-    dailyLimit: 1500,
+    dailyLimit: 4000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -85,7 +88,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
     description: 'Ultra-fast lightweight model for instant Q&A and everyday drafts.',
     tier: 'fast',
     enabled: true,
-    dailyLimit: 2000,
+    dailyLimit: 5000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -98,7 +101,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
     tier: 'standard',
     requiredPlan: 'free',
     enabled: true,
-    dailyLimit: 1500,
+    dailyLimit: 4000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -111,7 +114,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
     tier: 'paid',
     requiredPlan: 'plus',
     enabled: true,
-    dailyLimit: 2500,
+    dailyLimit: 10000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -124,7 +127,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
     tier: 'paid',
     requiredPlan: 'plus',
     enabled: true,
-    dailyLimit: 2500,
+    dailyLimit: 10000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -137,7 +140,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
     tier: 'paid',
     requiredPlan: 'pro',
     enabled: true,
-    dailyLimit: 5000,
+    dailyLimit: 25000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -150,7 +153,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
     tier: 'paid',
     requiredPlan: 'pro',
     enabled: true,
-    dailyLimit: 5000,
+    dailyLimit: 25000,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -163,7 +166,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
     tier: 'paid',
     requiredPlan: 'plus',
     enabled: true,
-    dailyLimit: 100,
+    dailyLimit: 300,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -176,7 +179,7 @@ const FALLBACK_MODELS: ModelConfigItem[] = [
     tier: 'paid',
     requiredPlan: 'pro',
     enabled: true,
-    dailyLimit: 60,
+    dailyLimit: 200,
     supportsThinking: true,
     supportsVision: true,
     supportsSearch: true,
@@ -205,7 +208,60 @@ interface PendingConfirm {
 export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [activeView, setActiveView] = useState<AppView>('chat');
+  const [activeView, setActiveViewState] = useState<AppView>(() => {
+    if (typeof window === 'undefined') return 'chat';
+    const cleanPath = window.location.pathname.replace(/\/+$/, '');
+    if (cleanPath === '/plugins') return 'plugins';
+    if (cleanPath === '/plans') return 'billing';
+    const v = new URLSearchParams(window.location.search).get('view');
+    if (v === 'billing' || v === 'plugins' || v === 'settings' || v === 'admin') return v;
+    return 'chat';
+  });
+  const [pluginState, setPluginState] = useState<PluginState>(() => loadPluginState());
+  const activePluginsCount =
+    pluginState.enabledBuiltIns.length + pluginState.customPlugins.filter((p) => p.enabled).length;
+
+  const handleUpdatePlugins = useCallback((next: PluginState) => {
+    setPluginState(next);
+    savePluginState(next);
+  }, []);
+
+  const setActiveView = useCallback((view: AppView) => {
+    setActiveViewState(view);
+    if (typeof window !== 'undefined') {
+      const targetPath =
+        view === 'plugins'
+          ? '/plugins'
+          : view === 'billing'
+          ? '/plans'
+          : '/';
+      if (window.location.pathname !== targetPath && !window.location.search.includes('juspay=')) {
+        window.history.pushState({ view }, '', targetPath);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const cleanPath = window.location.pathname.replace(/\/+$/, '');
+      if (cleanPath === '/plugins') setActiveViewState('plugins');
+      else if (cleanPath === '/plans') setActiveViewState('billing');
+      else setActiveViewState('chat');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    const titleMap: Record<AppView, string> = {
+      chat: 'Aetheris AI – Smart AI Assistant, Research, Coding & Live Plugins',
+      plugins: 'Aetheris AI Plugins & App Marketplace – Connect GitHub, Canva, Vercel & More',
+      billing: 'Aetheris AI Plans & Pricing – Free, Plus (₹150) & Pro (₹450)',
+      settings: 'Settings – Aetheris AI',
+      admin: 'Admin Dashboard & Traffic Shield – Aetheris AI',
+    };
+    document.title = titleMap[activeView] || titleMap.chat;
+  }, [activeView]);
 
   const [models, setModels] = useState<ModelConfigItem[]>(FALLBACK_MODELS);
   const [selectedModel, setSelectedModel] = useState('gemini-3.5-flash-lite');
@@ -500,6 +556,7 @@ export default function App() {
     text: string,
     attachments: AttachmentItem[],
     editIndex?: number,
+    imageOpts?: { style?: string; aspectRatio?: string },
   ) => {
     if (isStreaming) return;
     const baseHistory = typeof editIndex === 'number' ? messages.slice(0, editIndex) : messages;
@@ -549,13 +606,16 @@ export default function App() {
       .flatMap((m) => m.attachments || [])
       .find((a) => a?.kind === 'image' && a?.dataBase64);
     const targetImageAtt = currentImageAtt || previousImageAtt;
+    const isVectorChoice = imageOpts?.style === 'vector-svg';
     const detectedIntent =
       selectedMode === 'image'
         ? targetImageAtt
-          ? /\b(svg|vector|logo|redraw\s+as|flat\s+illustration)\b/i.test(text)
+          ? isVectorChoice || /\b(svg|vector|logo|redraw\s+as|flat\s+illustration)\b/i.test(text)
             ? 'vector_design'
             : 'edit_photo'
-          : 'vector_design'
+          : isVectorChoice || /\b(svg|vector\s+(logo|icon|graphic|art)|scalable\s+vector)\b/i.test(text)
+          ? 'vector_design'
+          : 'generate_ai'
         : detectImageIntent(text, Boolean(targetImageAtt));
 
     const controller = new AbortController();
@@ -569,13 +629,15 @@ export default function App() {
           body: JSON.stringify({
             prompt: text,
             action: detectedIntent,
+            style: imageOpts?.style && imageOpts.style !== 'auto' && imageOpts.style !== 'vector-svg' ? imageOpts.style : undefined,
+            aspectRatio: imageOpts?.aspectRatio || undefined,
             imageDataBase64: targetImageAtt?.dataBase64 || null,
             mimeType: targetImageAtt?.mimeType || 'image/png',
           }),
         });
         const data = await res.json();
         if (!res.ok) {
-          throw new Error(data.error || `Image design failed (${res.status})`);
+          throw new Error(data.error || `Image generation failed (${res.status})`);
         }
         const sourceImageDataUrl = targetImageAtt?.dataBase64
           ? `data:${targetImageAtt.mimeType || 'image/png'};base64,${targetImageAtt.dataBase64}`
@@ -585,9 +647,16 @@ export default function App() {
           summary: data.summary,
           edits: data.edits,
           svg: data.svg,
+          imageDataUrl: data.imageDataUrl,
+          originalPrompt: data.originalPrompt || text,
+          enhancedPrompt: data.enhancedPrompt,
+          style: data.style,
+          aspectRatio: data.aspectRatio,
+          seed: data.seed,
           width: data.width,
           height: data.height,
           model: data.model,
+          engineLabel: data.engineLabel,
           sourceImageDataUrl,
         };
         setMessages((prev) =>
@@ -597,10 +666,12 @@ export default function App() {
                   ...m,
                   content:
                     data.summary ||
-                    (data.action === 'edit_photo'
-                      ? 'Here is your redesigned image. Click **Adjust** to fine-tune sliders, text, or export as PNG/JPG.'
+                    (data.action === 'generate_ai'
+                      ? 'Here is your generated AI image. Switch styles, aspect ratios, or click **Studio Edit** below.'
+                      : data.action === 'edit_photo'
+                      ? 'Here is your redesigned image. Click **Studio Edit** to fine-tune sliders, text, or export as PNG/JPG.'
                       : 'Here is your generated vector graphic. Export it as **SVG** or **PNG (2x)** below.'),
-                  model: data.model || 'gemini-3.5-flash-lite',
+                  model: data.model || 'aetheris-vision-flux',
                   mode: 'image',
                   imageDesign: design,
                 }
@@ -645,6 +716,10 @@ export default function App() {
               : settings.systemInstruction,
           attachments,
           location,
+          plugins: {
+            enabledBuiltIns: pluginState.enabledBuiltIns,
+            customPlugins: pluginState.customPlugins,
+          },
           saveHistory: settings.saveHistory,
         }),
       });
@@ -707,6 +782,20 @@ export default function App() {
             setMessages((prev) =>
               prev.map((m) => (m.id === asstId ? { ...m, thinking: accumulatedThinking } : m)),
             );
+          } else if (evt.type === 'plugins' && Array.isArray(evt.plugins)) {
+            const used = (evt.plugins as Array<{ id?: unknown; name?: unknown; sourceUrl?: unknown; summary?: unknown }>)
+              .filter((p) => typeof p?.id === 'string' && typeof p?.name === 'string')
+              .map((p) => ({
+                id: String(p.id),
+                name: String(p.name),
+                ...(typeof p.sourceUrl === 'string' ? { sourceUrl: p.sourceUrl } : {}),
+                ...(typeof p.summary === 'string' ? { summary: p.summary } : {}),
+              }));
+            if (used.length > 0) {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === asstId ? { ...m, pluginsUsed: used } : m)),
+              );
+            }
           } else if (evt.type === 'done') {
             if (Array.isArray(evt.citations)) {
               finalCitations = evt.citations as CitationItem[];
@@ -764,6 +853,58 @@ export default function App() {
     if (lastUserIdx < 0) return;
     const lastUser = messages[lastUserIdx];
     void handleSendMessage(lastUser.content, [], lastUserIdx);
+  };
+
+  const handleRegenerateImage = async (
+    messageId: string | number,
+    opts: { prompt: string; style: string; aspectRatio: string; seed: number },
+  ) => {
+    try {
+      const action = opts.style === 'vector-svg' ? 'vector_design' : 'generate_ai';
+      const res = await authFetch('/api/chat/image-design', {
+        method: 'POST',
+        body: JSON.stringify({
+          prompt: opts.prompt,
+          action,
+          style: opts.style,
+          aspectRatio: opts.aspectRatio,
+          seed: opts.seed,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not regenerate image.');
+      const nextDesign: ImageDesignPayload = {
+        action: data.action,
+        summary: data.summary,
+        edits: data.edits,
+        svg: data.svg,
+        imageDataUrl: data.imageDataUrl,
+        originalPrompt: data.originalPrompt || opts.prompt,
+        enhancedPrompt: data.enhancedPrompt,
+        style: data.style,
+        aspectRatio: data.aspectRatio,
+        seed: data.seed,
+        width: data.width,
+        height: data.height,
+        model: data.model,
+        engineLabel: data.engineLabel,
+      };
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                content: data.summary || m.content,
+                imageDesign: nextDesign,
+                model: data.model || m.model,
+              }
+            : m,
+        ),
+      );
+      notify(`Updated artwork (${opts.style.replace('-', ' ')} · ${opts.aspectRatio}).`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to regenerate image.', 'error');
+    }
   };
 
   const handleToggleSave = async () => {
@@ -997,6 +1138,7 @@ export default function App() {
           activeConversationId={activeConversationId}
           user={user}
           subscriptionPlan={subscription.plan}
+          activePluginsCount={activePluginsCount}
           isAuthenticated={isAuthenticated}
           onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
           onCloseMobile={() => setMobileMenuOpen(false)}
@@ -1119,6 +1261,8 @@ export default function App() {
                   <span className="truncate font-display text-[13px] font-semibold text-[#0B1B3B] sm:text-sm dark:text-white">
                     {activeView === 'settings'
                       ? 'Settings'
+                      : activeView === 'plugins'
+                      ? 'Plugins & Apps'
                       : activeView === 'billing'
                       ? 'Plans & Billing'
                       : 'Admin Dashboard'}
@@ -1204,12 +1348,29 @@ export default function App() {
                     streamingThinking={streamingThinking}
                     onSelectModel={handleModelSelectionChange}
                     onSelectMode={setSelectedMode}
-                    onSendMessage={(text, atts, editIdx) => void handleSendMessage(text, atts, editIdx)}
+                    onSendMessage={(text, atts, editIdx, imgOpts) => void handleSendMessage(text, atts, editIdx, imgOpts)}
                     onStopStreaming={() => abortRef.current?.abort()}
                     onRegenerate={handleRegenerate}
+                    onRegenerateImage={(msgId, opts) => void handleRegenerateImage(msgId, opts)}
                     onToggleSave={() => void handleToggleSave()}
                     onExportDoc={handleExportDoc}
                     onExportSlides={handleExportSlides}
+                    onNotify={notify}
+                    activePluginsCount={activePluginsCount}
+                    pluginState={pluginState}
+                    onUpdatePlugins={handleUpdatePlugins}
+                    onOpenPlugins={() => setActiveView('plugins')}
+                  />
+                )}
+
+                {activeView === 'plugins' && (
+                  <PluginsView
+                    pluginState={pluginState}
+                    onUpdatePlugins={handleUpdatePlugins}
+                    onTryPrompt={(prompt) => {
+                      setActiveView('chat');
+                      void handleSendMessage(prompt, []);
+                    }}
                     onNotify={notify}
                   />
                 )}
@@ -1273,6 +1434,7 @@ export default function App() {
             {(
               [
                 { id: 'chat', label: 'Chat', icon: <MessageSquare className="h-3.5 w-3.5 shrink-0" /> },
+                { id: 'plugins', label: 'Plugins', icon: <Plug className="h-3.5 w-3.5 shrink-0" /> },
                 { id: 'billing', label: 'Plans', icon: <Crown className="h-3.5 w-3.5 shrink-0" /> },
                 { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5 shrink-0" /> },
               ] as Array<{ id: AppView; label: string; icon: React.ReactNode }>

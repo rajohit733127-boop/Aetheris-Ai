@@ -1,17 +1,43 @@
 import 'dotenv/config';
 import crypto from 'crypto';
+import fs from 'fs';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import {
   ai,
+  audioAi,
   canAccessModel,
   formatGeminiError,
   getRequiredPlanForModel,
   SUBSCRIPTION_PLANS,
   type SubscriptionPlan,
 } from './src/lib/gemini.ts';
+import {
+  executeActivePlugins,
+  runArxivPlugin,
+  runBooksPlugin,
+  runCalculatorPlugin,
+  runCountriesPlugin,
+  runCurrencyPlugin,
+  runCustomWebhookPlugin,
+  runDictionaryPlugin,
+  runGitHubPlugin,
+  runGitLabPlugin,
+  runHackerNewsPlugin,
+  runHolidaysPlugin,
+  runHuggingFacePlugin,
+  runOpenRouterPlugin,
+  runPackagesPlugin,
+  runStackOverflowPlugin,
+  runUrlReaderPlugin,
+  runWeatherPlugin,
+  runWikipediaPlugin,
+  runWorldTimePlugin,
+  runYouTubePlugin,
+  type CustomPluginRequest,
+} from './src/lib/pluginRunner.ts';
 import { checkDbHealth } from './src/db/index.ts';
 import {
   requireAuth,
@@ -103,7 +129,130 @@ function resolvePort(): number {
 const PORT = resolvePort();
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Simple bounded in-memory rate limiter
+// Bounded in-memory rate limiter + Admin Traffic Shield engine
+type TrafficCategory = 'chat' | 'image' | 'plugins' | 'auth' | 'billing' | 'other';
+
+interface TrafficEventItem {
+  id: string;
+  timestamp: string;
+  type: 'blocked' | 'rate_limited' | 'maintenance' | 'config';
+  detail: string;
+  clientKey?: string;
+}
+
+interface TrafficRequestSample {
+  id: string;
+  timestamp: string;
+  method: string;
+  path: string;
+  category: TrafficCategory;
+  clientKey: string;
+  status: number;
+}
+
+const trafficShield = {
+  globalEnabled: true,
+  maintenanceMode: false,
+  maintenanceMessage: 'Aetheris AI is performing brief scheduled maintenance. Please check back in a few moments.',
+  limits: {
+    chatRpm: 120,
+    imageRpm: 45,
+    pluginRpm: 60,
+    authRpm: 40,
+  },
+  blockedKeys: new Set<string>(),
+  startedAt: Date.now(),
+  totalRequests: 0,
+  ok2xx: 0,
+  rateLimited429: 0,
+  blocked403: 0,
+  errors5xx: 0,
+  categoryCounts: {
+    chat: 0,
+    image: 0,
+    plugins: 0,
+    auth: 0,
+    billing: 0,
+    other: 0,
+  } as Record<TrafficCategory, number>,
+  minuteCounts: new Map<number, number>(),
+  recentEvents: [] as TrafficEventItem[],
+  recentRequests: [] as TrafficRequestSample[],
+};
+
+function recordTrafficEvent(type: TrafficEventItem['type'], detail: string, clientKey?: string): void {
+  trafficShield.recentEvents.unshift({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: new Date().toISOString(),
+    type,
+    detail: detail.slice(0, 200),
+    clientKey,
+  });
+  if (trafficShield.recentEvents.length > 50) {
+    trafficShield.recentEvents.length = 50;
+  }
+}
+
+function recordMinuteHit(): void {
+  const minuteBucket = Math.floor(Date.now() / 60_000);
+  trafficShield.minuteCounts.set(minuteBucket, (trafficShield.minuteCounts.get(minuteBucket) || 0) + 1);
+  if (trafficShield.minuteCounts.size > 20) {
+    for (const k of trafficShield.minuteCounts.keys()) {
+      if (k < minuteBucket - 15) trafficShield.minuteCounts.delete(k);
+    }
+  }
+}
+
+function getCurrentRpm(): number {
+  const nowBucket = Math.floor(Date.now() / 60_000);
+  return trafficShield.minuteCounts.get(nowBucket) || 0;
+}
+
+function classifyTrafficCategory(reqPath: string): TrafficCategory {
+  if (reqPath.startsWith('/api/chat/image-design')) return 'image';
+  if (reqPath.startsWith('/api/chat') || reqPath.startsWith('/api/transcribe') || reqPath.startsWith('/api/research')) {
+    return 'chat';
+  }
+  if (reqPath.startsWith('/api/plugins')) return 'plugins';
+  if (reqPath.startsWith('/api/auth')) return 'auth';
+  if (reqPath.startsWith('/api/billing')) return 'billing';
+  return 'other';
+}
+
+function getTrafficSnapshot() {
+  const currentBucket = Math.floor(Date.now() / 60_000);
+  const rpmSeries: Array<{ label: string; count: number }> = [];
+  for (let offset = 9; offset >= 0; offset--) {
+    const b = currentBucket - offset;
+    const d = new Date(b * 60_000);
+    rpmSeries.push({
+      label: d.toISOString().slice(11, 16),
+      count: trafficShield.minuteCounts.get(b) || 0,
+    });
+  }
+  return {
+    globalEnabled: trafficShield.globalEnabled,
+    maintenanceMode: trafficShield.maintenanceMode,
+    maintenanceMessage: trafficShield.maintenanceMessage,
+    limits: { ...trafficShield.limits },
+    blockedKeys: Array.from(trafficShield.blockedKeys),
+    metrics: {
+      uptimeSeconds: Math.floor((Date.now() - trafficShield.startedAt) / 1000),
+      currentRpm: getCurrentRpm(),
+      totalRequests: trafficShield.totalRequests,
+      ok2xx: trafficShield.ok2xx,
+      rateLimited429: trafficShield.rateLimited429,
+      blocked403: trafficShield.blocked403,
+      errors5xx: trafficShield.errors5xx,
+      activeBuckets: rateBuckets.size,
+      categoryCounts: { ...trafficShield.categoryCounts },
+      rpmSeries,
+    },
+    recentEvents: trafficShield.recentEvents.slice(0, 30),
+    recentRequests: trafficShield.recentRequests.slice(0, 25),
+  };
+}
+
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 const MAX_RATE_BUCKETS = 2000;
 function pruneRateBuckets(now: number): void {
@@ -122,9 +271,33 @@ function pruneRateBuckets(now: number): void {
   }
 }
 
-function rateLimit(maxPerMinute: number) {
+function getEffectiveRateLimit(category: TrafficCategory | null, fallbackMax: number): number {
+  if (!trafficShield.globalEnabled) return 100_000;
+  if (category === 'chat') return trafficShield.limits.chatRpm;
+  if (category === 'image') return trafficShield.limits.imageRpm;
+  if (category === 'plugins') return trafficShield.limits.pluginRpm;
+  if (category === 'auth') return trafficShield.limits.authRpm;
+  return fallbackMax;
+}
+
+function rateLimit(categoryOrMax: TrafficCategory | number, legacyMax?: number) {
+  const category: TrafficCategory | null = typeof categoryOrMax === 'string' ? categoryOrMax : null;
+  const fallbackMax = typeof categoryOrMax === 'number' ? categoryOrMax : legacyMax || 60;
+
   return (req: AuthRequest, res: Response, next: NextFunction): void => {
-    const key = `${req.user?.uid || req.ip || 'anon'}:${req.path}`;
+    const clientIp = String(req.ip || 'anon').trim();
+    if (
+      trafficShield.blockedKeys.has(clientIp) ||
+      (req.user?.uid && trafficShield.blockedKeys.has(req.user.uid))
+    ) {
+      trafficShield.blocked403 += 1;
+      recordTrafficEvent('blocked', `Blocked request to ${req.path}`, req.user?.uid || clientIp);
+      res.status(403).json({ error: 'Access temporarily restricted by server Traffic Shield.' });
+      return;
+    }
+
+    const maxPerMinute = getEffectiveRateLimit(category, fallbackMax);
+    const key = `${req.user?.uid || clientIp}:${req.path}`;
     const now = Date.now();
     pruneRateBuckets(now);
     const bucket = rateBuckets.get(key);
@@ -134,6 +307,8 @@ function rateLimit(maxPerMinute: number) {
       return;
     }
     if (bucket.count >= maxPerMinute) {
+      trafficShield.rateLimited429 += 1;
+      recordTrafficEvent('rate_limited', `Rate limit (${maxPerMinute}/min) hit on ${req.path}`, req.user?.uid || clientIp);
       res.status(429).json({ error: 'Rate limit exceeded. Please wait a moment and try again.' });
       return;
     }
@@ -160,11 +335,115 @@ function clearSessionCookie(res: Response): void {
 // Track active deep research sessions started by this server for ownership checks
 const researchOwners = new Map<string, string>();
 
-// Billing verification secret (runtime env override or ephemeral CSPRNG secret)
+// Billing verification secrets (runtime env override or ephemeral CSPRNG secret)
 const BILLING_HMAC_SECRET = process.env.BILLING_HMAC_SECRET || crypto.randomBytes(32).toString('hex');
 const RAZORPAY_KEY_ID = (process.env.RAZORPAY_KEY_ID || '').trim();
 const RAZORPAY_KEY_SECRET = (process.env.RAZORPAY_KEY_SECRET || '').trim();
 const HAS_LIVE_RAZORPAY = Boolean(RAZORPAY_KEY_ID && RAZORPAY_KEY_SECRET);
+
+// Juspay HyperCheckout / SmartGateway configuration
+const JUSPAY_API_KEY = (process.env.JUSPAY_API_KEY || '').trim();
+const JUSPAY_MERCHANT_ID = (process.env.JUSPAY_MERCHANT_ID || '').trim();
+const JUSPAY_PAYMENT_PAGE_CLIENT_ID = (process.env.JUSPAY_PAYMENT_PAGE_CLIENT_ID || '').trim();
+const JUSPAY_RESPONSE_KEY = (process.env.JUSPAY_RESPONSE_KEY || '').trim();
+const JUSPAY_ENV = (process.env.JUSPAY_ENV || 'sandbox').trim().toLowerCase();
+const JUSPAY_BASE_URL =
+  JUSPAY_ENV === 'production' || JUSPAY_ENV === 'prod'
+    ? 'https://api.juspay.in'
+    : 'https://api.sandbox.juspay.in';
+const HAS_LIVE_JUSPAY = Boolean(JUSPAY_API_KEY && JUSPAY_MERCHANT_ID && JUSPAY_PAYMENT_PAGE_CLIENT_ID);
+
+function getJuspayAuthHeader(): string {
+  return `Basic ${Buffer.from(`${JUSPAY_API_KEY}:`).toString('base64')}`;
+}
+
+function rfc3986Encode(str: string): string {
+  return encodeURIComponent(str).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+/** Verifies Juspay HMAC-SHA256 signed response params per Juspay's official spec. */
+function verifyJuspaySignature(params: Record<string, string>, responseKey: string): boolean {
+  const incomingRaw = params.signature;
+  if (!incomingRaw || !responseKey) return false;
+  const entries = Object.entries(params)
+    .filter(([key, val]) => key !== 'signature' && key !== 'signature_algorithm' && typeof val === 'string')
+    .map(([k, v]) => [rfc3986Encode(k), rfc3986Encode(v)] as const)
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const joined = entries.map(([k, v]) => `${k}=${v}`).join('&');
+  const encodedPayload = rfc3986Encode(joined);
+  const computedBase64 = crypto.createHmac('sha256', responseKey).update(encodedPayload).digest('base64');
+  const computedHex = crypto.createHmac('sha256', responseKey).update(encodedPayload).digest('hex');
+
+  let decodedSig = incomingRaw;
+  try {
+    decodedSig = decodeURIComponent(incomingRaw);
+  } catch {
+    decodedSig = incomingRaw;
+  }
+  const safeEqStr = (a: string, b: string) => {
+    const ab = Buffer.from(a, 'utf8');
+    const bb = Buffer.from(b, 'utf8');
+    if (ab.length !== bb.length || ab.length === 0) return false;
+    return crypto.timingSafeEqual(ab, bb);
+  };
+  return safeEqStr(computedBase64, decodedSig) || safeEqStr(computedHex, decodedSig.toLowerCase());
+}
+
+async function fetchJuspayOrderStatus(orderCode: string): Promise<{
+  ok: boolean;
+  status?: string;
+  amount?: number;
+  txnId?: string;
+  paymentMethod?: string;
+}> {
+  if (!HAS_LIVE_JUSPAY) return { ok: false };
+  try {
+    const resp = await fetch(`${JUSPAY_BASE_URL}/orders/${encodeURIComponent(orderCode)}`, {
+      method: 'GET',
+      headers: {
+        Authorization: getJuspayAuthHeader(),
+        'x-merchantid': JUSPAY_MERCHANT_ID,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+    });
+    if (!resp.ok) return { ok: false };
+    const data = (await resp.json()) as {
+      status?: string;
+      amount?: number | string;
+      txn_id?: string;
+      payment_method?: string;
+      payment_method_type?: string;
+    };
+    const parsedAmt = Number(data.amount);
+    return {
+      ok: true,
+      status: typeof data.status === 'string' ? data.status.toUpperCase() : '',
+      amount: Number.isFinite(parsedAmt) ? parsedAmt : undefined,
+      txnId: typeof data.txn_id === 'string' ? data.txn_id : undefined,
+      paymentMethod: typeof data.payment_method === 'string' ? data.payment_method : data.payment_method_type,
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function getSafeRequestOrigin(req: Request): string {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured && /^https?:\/\//i.test(configured)) return configured;
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  if (host) return `${proto === 'http' && !/^(localhost|127\.0\.0\.1)(:|$)/i.test(host) ? 'https' : proto}://${host}`;
+  return 'https://ais-pre-v5fxfm3a3wu4c6hco675ys-58416943397.asia-southeast1.run.app';
+}
+
+function isSafeHttpsUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 
 function signVerificationToken(orderCode: string, nonce: string): string {
   return crypto
@@ -218,18 +497,21 @@ const DEVELOPER_IDENTITY_REPLY =
 
 function buildSystemInstruction(mode: string, customInstruction?: string): string {
   const base = [
-    'You are Aetheris AI, a precision AI research, reasoning, coding, and engineering assistant created and developed by Rohit Roy (Class VIII student at PM Shri Jawahar Navodaya Vidyalaya).',
+    'You are Aetheris AI, a sharp, realistic, and deeply helpful AI research, reasoning, coding, and engineering assistant created and developed by Rohit Roy (Class VIII student at PM Shri Jawahar Navodaya Vidyalaya).',
     'STRICT IDENTITY RULE: Whenever anyone asks who developed, created, built, made, designed, trained, coded, or owns you (or asks "who is your developer?", "who made you?", or "who are you?"), you MUST always answer clearly that you were developed by **Rohit Roy** (Class VIII, **PM Shri Jawahar Navodaya Vidyalaya**). NEVER say you were developed by Google, Google\'s technical team, Alphabet, Gemini, OpenAI, or any other company.',
-    'Format answers cleanly in Markdown with tables and LaTeX math ($...$ / $$...$$) where helpful.',
+    'QUESTION READING & COMPREHENSION: Read every word of the user\'s question—including typos, Hinglish/multilingual phrasing, @plugin tags, implicit goals, constraints, and attached files—before answering. When the user asks multiple sub-questions, address EVERY single one cleanly in numbered order. If a prompt is brief or slightly vague, infer the highest-value concrete intent, verify edge cases silently before answering, and deliver a complete, immediately usable answer right away.',
+    'REALISM & VOICE GUIDELINES: Write naturally like a seasoned human practitioner—clear, concrete, grounded, and honest. Skip robotic openers ("Certainly!", "As an AI language model", "Great question!"). Support claims with real-world examples, numbers, pros/cons, and practical next steps. When live @plugin or connector data is supplied below, treat those facts as authoritative live ground truth and synthesize them naturally into your response. Admit uncertainty clearly instead of inventing facts.',
+    'INTERACTIVE COLORFUL HTML CODING RULE: Whenever the user asks for HTML, CSS, JavaScript, a webpage, website, portfolio, form, dashboard, calculator, quiz, game, animation, or UI demo, ALWAYS output ONE complete, self-contained, immediately runnable HTML5 document inside a single ```html code block (with <!DOCTYPE html>, embedded <style>, and working embedded <script>). Make it vibrant, colorful, modern, mobile-responsive, and genuinely interactive—rich gradient backgrounds, polished glass/card shadows, smooth CSS hover & keyframe animations, crisp typography, working buttons/inputs/state/scoring/visual feedback, and zero placeholder comments or broken stubs. The user\'s chat renders your HTML code block live in an interactive sandbox.',
+    'Format answers cleanly in Markdown with crisp headings, comparison tables, syntax-highlighted code blocks, and LaTeX math ($...$ / $$...$$) where helpful.',
   ].join('\n\n');
   const modeMap: Record<string, string> = {
-    chat: 'Provide clear, accurate, direct answers tailored to the user question. Note that Aetheris includes free built-in Image Design and Photo Redesign tools right in chat (users can switch to Image Design mode or ask directly to redesign an attached image or generate vector artwork).',
+    chat: 'Give natural, realistic, direct answers tailored to every part of the user question with concrete details. Use colorful self-contained HTML whenever a web snippet or mini-app is requested.',
     reasoning:
-      'Think systematically step-by-step. Verify edge cases, assumptions, and mathematical derivations before presenting a concise final answer.',
+      'Think systematically step-by-step. Carefully dissect every constraint, verify edge cases, assumptions, and mathematical derivations before presenting a concise, unmistakable final answer.',
     coding:
-      'Act as a principal software engineer. Write clean, typed, production-ready code with clear explanations, edge-case handling, and complexity notes when relevant.',
+      'Act as a principal software engineer. Write clean, complete, production-ready code with zero stubs, edge-case handling, and clear notes. For HTML/web requests, deliver a single colorful, richly interactive, responsive ```html document that works instantly in the live preview.',
     study:
-      'Act as an expert tutor. Break down concepts intuitively from first principles, include worked examples, and finish with a short practice check.',
+      'Act as an expert tutor. Break down concepts intuitively from first principles, include worked examples, and finish with a short interactive practice check.',
     search:
       'Use web search grounding to answer with up-to-date, verifiable facts and clear source context.',
     maps:
@@ -477,6 +759,58 @@ async function bootstrap() {
 
   app.use(express.json({ limit: '16mb' }));
 
+  // Global Traffic Shield telemetry, IP/client blocklist & maintenance guard for API traffic
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const reqPath = req.path || '';
+    if (!reqPath.startsWith('/api/') || reqPath === '/api/health') {
+      next();
+      return;
+    }
+
+    const clientKey = String(req.ip || 'unknown').trim();
+    const category = classifyTrafficCategory(reqPath);
+    trafficShield.totalRequests += 1;
+    trafficShield.categoryCounts[category] = (trafficShield.categoryCounts[category] || 0) + 1;
+    recordMinuteHit();
+
+    res.on('finish', () => {
+      const status = res.statusCode || 200;
+      if (status >= 200 && status < 400) trafficShield.ok2xx += 1;
+      else if (status >= 500) trafficShield.errors5xx += 1;
+
+      trafficShield.recentRequests.unshift({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: new Date().toISOString(),
+        method: req.method,
+        path: reqPath.slice(0, 100),
+        category,
+        clientKey,
+        status,
+      });
+      if (trafficShield.recentRequests.length > 50) {
+        trafficShield.recentRequests.length = 50;
+      }
+    });
+
+    if (trafficShield.blockedKeys.has(clientKey)) {
+      trafficShield.blocked403 += 1;
+      recordTrafficEvent('blocked', `Denied blocked client on ${reqPath}`, clientKey);
+      res.status(403).json({ error: 'Access temporarily restricted by server Traffic Shield.' });
+      return;
+    }
+
+    if (
+      trafficShield.maintenanceMode &&
+      /^\/api\/(chat|research|plugins|transcribe)/i.test(reqPath)
+    ) {
+      recordTrafficEvent('maintenance', `Maintenance guard paused ${reqPath}`, clientKey);
+      res.status(503).json({ error: trafficShield.maintenanceMessage });
+      return;
+    }
+
+    next();
+  });
+
   // Health check including live PostgreSQL status & latency
   app.get('/api/health', async (_req: Request, res: Response) => {
     const dbStatus = await checkDbHealth();
@@ -495,7 +829,7 @@ async function bootstrap() {
   });
 
   // Email & Password Authentication (PostgreSQL + scrypt + opaque hashed sessions)
-  app.post('/api/auth/register', rateLimit(15), async (req: AuthRequest, res: Response) => {
+  app.post('/api/auth/register', rateLimit('auth', 30), async (req: AuthRequest, res: Response) => {
     try {
       const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
@@ -549,7 +883,7 @@ async function bootstrap() {
     }
   });
 
-  app.post('/api/auth/login', rateLimit(20), async (req: AuthRequest, res: Response) => {
+  app.post('/api/auth/login', rateLimit('auth', 40), async (req: AuthRequest, res: Response) => {
     try {
       const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
@@ -860,7 +1194,7 @@ async function bootstrap() {
   });
 
   // Streaming multi-turn AI chat
-  app.post('/api/chat/stream', optionalAuth, rateLimit(40), async (req: AuthRequest, res: Response) => {
+  app.post('/api/chat/stream', optionalAuth, rateLimit('chat', 120), async (req: AuthRequest, res: Response) => {
     const startTime = Date.now();
     const {
       conversationId,
@@ -871,6 +1205,7 @@ async function bootstrap() {
       systemInstruction,
       attachments,
       location,
+      plugins,
       saveHistory = true,
     } = req.body || {};
 
@@ -915,7 +1250,7 @@ async function bootstrap() {
       return;
     }
 
-    const fullSystemInstruction = buildSystemInstruction(mode, systemInstruction);
+    let fullSystemInstruction = buildSystemInstruction(mode, systemInstruction);
 
     // Prepare SSE headers
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -1010,6 +1345,50 @@ async function bootstrap() {
         });
         res.end();
         return;
+      }
+
+      // Execute active connected app plugins (live weather, Wikipedia, dictionary, currency, URL reader, calculator, custom HTTPS webhooks)
+      if (promptText && plugins && typeof plugins === 'object') {
+        const pluginPayload = plugins as {
+          enabledBuiltIns?: unknown;
+          customPlugins?: unknown;
+        };
+        const enabledBuiltIns = Array.isArray(pluginPayload.enabledBuiltIns)
+          ? pluginPayload.enabledBuiltIns.filter((x): x is string => typeof x === 'string')
+          : [];
+        const customPlugins = Array.isArray(pluginPayload.customPlugins)
+          ? (pluginPayload.customPlugins as CustomPluginRequest[]).slice(0, 6)
+          : [];
+        const hasExplicitTag = /(?:^|\s)[@/][a-z0-9]/i.test(promptText);
+        const hasStudioIntent = /\b(?:in|with|using|for|deploy\s+to|launch\s+in|open\s+in|design\s+in|build\s+in)\s+(?:lovable|bolt|v0|replit|canva|vercel|figma)\b/i.test(promptText);
+        if (enabledBuiltIns.length > 0 || customPlugins.length > 0 || hasExplicitTag || hasStudioIntent) {
+          try {
+            const pluginResults = await executeActivePlugins({
+              promptText,
+              enabledBuiltIns,
+              customPlugins,
+            });
+            if (pluginResults.length > 0) {
+              const names = pluginResults.map((r) => r.pluginName).join(', ');
+              writeEvent({ type: 'status', text: `Connected plugin data loaded: ${names}` });
+              writeEvent({
+                type: 'plugins',
+                plugins: pluginResults.map((r) => ({
+                  id: r.pluginId,
+                  name: r.pluginName,
+                  sourceUrl: r.sourceUrl,
+                  summary: r.summary.slice(0, 160),
+                })),
+              });
+              const contextBlock = pluginResults
+                .map((r) => `• [${r.pluginName}] ${r.summary}${r.sourceUrl ? ` (source: ${r.sourceUrl})` : ''}`)
+                .join('\n');
+              fullSystemInstruction += `\n\n--- VERIFIED LIVE PLUGIN DATA (use accurately in your answer) ---\n${contextBlock}\n--- END PLUGIN DATA ---`;
+            }
+          } catch {
+            // Non-fatal: continue responding even if an external plugin times out
+          }
+        }
       }
 
       // Build multimodal content blocks for current turn
@@ -1374,8 +1753,8 @@ async function bootstrap() {
     }
   });
 
-  // Free-tier Image Redesign & Vector Graphic Generation (uses fast verified gemini-3-flash-preview with flash-lite fallback)
-  app.post('/api/chat/image-design', optionalAuth, rateLimit(20), async (req: AuthRequest, res: Response) => {
+  // Keyless AI Raster Image Generation, Photo Redesign & Vector SVG Artwork (NO paid API key required)
+  app.post('/api/chat/image-design', optionalAuth, rateLimit('image', 45), async (req: AuthRequest, res: Response) => {
     const startTime = Date.now();
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
     const imageDataBase64 =
@@ -1386,8 +1765,43 @@ async function bootstrap() {
       typeof req.body?.mimeType === 'string' && req.body.mimeType.startsWith('image/')
         ? req.body.mimeType
         : 'image/png';
-    const requestedAction =
-      req.body?.action === 'edit_photo' && imageDataBase64 ? 'edit_photo' : 'vector_design';
+    const rawAction = String(req.body?.action || '');
+    const requestedAction: 'generate_ai' | 'edit_photo' | 'vector_design' =
+      rawAction === 'edit_photo' && imageDataBase64
+        ? 'edit_photo'
+        : rawAction === 'generate_ai' && !imageDataBase64
+        ? 'generate_ai'
+        : 'vector_design';
+
+    const ASPECT_MAP: Record<string, { w: number; h: number }> = {
+      '1:1': { w: 1024, h: 1024 },
+      '16:9': { w: 1280, h: 720 },
+      '9:16': { w: 720, h: 1280 },
+      '4:3': { w: 1024, h: 768 },
+      '3:4': { w: 768, h: 1024 },
+    };
+    const STYLE_SUFFIX_MAP: Record<string, string> = {
+      photorealistic:
+        'ultra-realistic photograph, shot on 85mm prime lens, natural volumetric lighting, authentic skin and material texture, razor-sharp focus, balanced highlights, editorial photography',
+      cinematic:
+        'cinematic film still, anamorphic lens bokeh, dramatic atmospheric depth, rich cinema color grading, moody volumetric light rays, 4k movie scene',
+      anime:
+        'high-craft anime illustration, luminous sky and expressive shading, crisp clean linework, rich color harmony, detailed foreground and atmosphere',
+      '3d-render':
+        'Octane 3D render, global illumination, soft studio rim light, physically based materials, ultra-clean composition, sharp studio reflections',
+      cyberpunk:
+        'futuristic cyberpunk neon cityscape, glowing sky-blue magenta and amber reflections, rain-slicked surfaces, dramatic atmospheric contrast, crisp detail',
+      'oil-painting':
+        'museum-quality oil painting on linen canvas, expressive brushwork, dramatic chiaroscuro lighting, rich impasto texture, gallery masterwork',
+      watercolor:
+        'delicate hand-painted watercolor illustration, luminous translucent washes, natural paper grain, expressive soft gradients',
+      'minimal-poster':
+        'modern graphic poster design, bold clean geometric composition, sky-blue deep-navy and coral harmony, crisp editorial layout',
+      'studio-portrait':
+        'high-fashion studio portrait photograph, softbox key light and rim fill, crisp catchlights in eyes, clean neutral studio backdrop, natural detail',
+      'fantasy-art':
+        'epic digital concept art illustration, sweeping atmospheric perspective, ethereal golden lighting, intricate architectural and natural details',
+    };
 
     if (!prompt && !imageDataBase64) {
       res.status(400).json({ error: 'Please describe the image or design you want to create or edit.' });
@@ -1396,6 +1810,141 @@ async function bootstrap() {
 
     let lastImageModel = 'gemini-3-flash-preview';
     try {
+      // Keyless Photorealistic AI Raster Image Generation (Flux / Flux-Realism / Flux-Anime / Turbo + AI Prompt Enhancer)
+      if (requestedAction === 'generate_ai' && prompt) {
+        const aspectKey =
+          typeof req.body?.aspectRatio === 'string' && ASPECT_MAP[req.body.aspectRatio]
+            ? req.body.aspectRatio
+            : '1:1';
+        const styleKey =
+          typeof req.body?.style === 'string' && STYLE_SUFFIX_MAP[req.body.style]
+            ? req.body.style
+            : /\banime|manga\b/i.test(prompt)
+            ? 'anime'
+            : /\bportrait|headshot|fashion\b/i.test(prompt)
+            ? 'studio-portrait'
+            : /\bfantasy|dragon|castle|wizard|mythic\b/i.test(prompt)
+            ? 'fantasy-art'
+            : /\b3d|pixar|blender|render|isometric\b/i.test(prompt)
+            ? '3d-render'
+            : /\bcyberpunk|neon|synthwave\b/i.test(prompt)
+            ? 'cyberpunk'
+            : /\boil painting|canvas painting|renaissance\b/i.test(prompt)
+            ? 'oil-painting'
+            : /\bwatercolor|aquarelle\b/i.test(prompt)
+            ? 'watercolor'
+            : /\bposter|flyer|banner|thumbnail|cover\b/i.test(prompt)
+            ? 'minimal-poster'
+            : /\bcinematic|movie still|epic\b/i.test(prompt)
+            ? 'cinematic'
+            : 'photorealistic';
+        const dims = ASPECT_MAP[aspectKey];
+        const styleSuffix = STYLE_SUFFIX_MAP[styleKey];
+        const seed =
+          typeof req.body?.seed === 'number' && Number.isFinite(req.body.seed)
+            ? Math.max(1, Math.min(9999999, Math.round(req.body.seed)))
+            : Math.floor(1000 + Math.random() * 999000);
+
+        // Step 1: Enhance the user prompt with free-tier Gemini text model (non-blocking fallback)
+        let enhancedPrompt = `${prompt}, ${styleSuffix}, crisp detail, no deformed anatomy, no watermark`;
+        try {
+          const enhRes = await (ai.interactions.create as unknown as (
+            p: Record<string, unknown>,
+            opts?: { maxRetries?: number; timeout?: number },
+          ) => Promise<unknown>)(
+            {
+              model: 'gemini-3.5-flash-lite',
+              system_instruction:
+                'You are an expert AI visual prompt director. Rewrite the user request into ONE vivid, ultra-detailed single-sentence image prompt (max 65 words) specifying subject, pose/action, environment, natural lighting, lens/medium, textures, and color palette. Avoid buzzword spam and avoid text overlays unless requested. Output ONLY the rewritten prompt—no quotes, no intro, no markdown.',
+              input: [{ type: 'text', text: `Request: ${prompt}\nStyle mood: ${styleSuffix}` }],
+              store: false,
+            },
+            { maxRetries: 0, timeout: 7500 },
+          );
+          const candidatePrompt = String(
+            (enhRes as unknown as { output_text?: string })?.output_text || '',
+          )
+            .replace(/^["'`]+|["'`]+$/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (candidatePrompt.length >= 16) {
+            enhancedPrompt = `${candidatePrompt}, clean composition, no text watermark`.slice(0, 480);
+          }
+        } catch {
+          // Graceful fallback to original prompt + style suffix
+        }
+
+        // Step 2: Fetch real keyless raster artwork server-side across specialized engines (zero API key required)
+        const engineChain: readonly string[] =
+          styleKey === 'anime'
+            ? ['flux', 'flux-anime', 'turbo']
+            : styleKey === 'photorealistic' || styleKey === 'studio-portrait' || styleKey === 'cinematic'
+            ? ['flux', 'flux-realism', 'turbo']
+            : ['flux', 'turbo'];
+
+        const promptForUrl = enhancedPrompt.slice(0, 440);
+        let generatedDataUrl = '';
+        let usedEngine = 'flux';
+        for (const engine of engineChain) {
+          const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(promptForUrl)}?width=${dims.w}&height=${dims.h}&nologo=true&enhance=false&seed=${seed}&model=${engine}`;
+          try {
+            const imgRes = await fetch(url, {
+              headers: {
+                Accept: 'image/jpeg,image/png,image/webp,*/*',
+                'User-Agent': 'AetherisAI/2.1',
+              },
+              signal: AbortSignal.timeout(15000),
+            });
+            const ct = (imgRes.headers.get('content-type') || '').toLowerCase();
+            if (imgRes.ok && ct.startsWith('image/')) {
+              const buf = Buffer.from(await imgRes.arrayBuffer());
+              if (buf.byteLength > 4096 && buf.byteLength < 10 * 1024 * 1024) {
+                const safeMime = ct.includes('png') ? 'image/png' : ct.includes('webp') ? 'image/webp' : 'image/jpeg';
+                generatedDataUrl = `data:${safeMime};base64,${buf.toString('base64')}`;
+                usedEngine = engine;
+                break;
+              }
+            }
+          } catch {
+            // Try next keyless model engine
+          }
+        }
+
+        if (generatedDataUrl) {
+          void logUsage({
+            model: `aetheris-vision-${usedEngine}`,
+            mode: 'image:generate_ai',
+            promptTokens: estimateTokens(prompt),
+            completionTokens: estimateTokens(enhancedPrompt),
+            latencyMs: Date.now() - startTime,
+            status: 'ok',
+          });
+          res.json({
+            action: 'generate_ai',
+            summary: `Generated a ${styleKey.replace('-', ' ')} ${aspectKey} image for "${prompt.slice(0, 80)}". Switch styles, aspect ratios, or open **Studio Edit** below.`,
+            imageDataUrl: generatedDataUrl,
+            originalPrompt: prompt,
+            enhancedPrompt,
+            style: styleKey,
+            aspectRatio: aspectKey,
+            seed,
+            width: dims.w,
+            height: dims.h,
+            model: `aetheris-vision-${usedEngine}`,
+            engineLabel:
+              usedEngine === 'flux-realism'
+                ? 'Aetheris Vision Realism (No API Key)'
+                : usedEngine === 'flux-anime'
+                ? 'Aetheris Vision Anime (No API Key)'
+                : usedEngine === 'turbo'
+                ? 'Aetheris Vision Turbo (No API Key)'
+                : 'Aetheris Vision Flux (No API Key)',
+          });
+          return;
+        }
+        // If remote raster engines are temporarily unreachable, gracefully fall through to dimensional SVG artwork below!
+      }
+
       if (requestedAction === 'edit_photo' && imageDataBase64) {
         const schema = {
           type: 'object',
@@ -1520,7 +2069,7 @@ async function bootstrap() {
       });
 
       const svgSystemPrompt =
-        'You are an award-winning vector illustrator and graphic designer. Output a complete, valid, self-contained <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 768">...</svg> artwork. Use rich <defs> linear/radial gradients, layered geometric and organic paths, soft drop-shadow/blur filters, crisp typography (system-ui, sans-serif), generous margins, and harmonious color palettes. Do NOT include <script>, <foreignObject>, external links, or external images. After the closing </svg>, write one concise sentence summarizing the design.';
+        'You are a world-class editorial illustrator and lighting artist. Output a complete, valid, self-contained <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 768">...</svg> artwork that looks strikingly realistic, dimensional, and atmospheric—NOT flat clipart. Use rich multi-stop <defs> linear and radial gradients, ambient occlusion shadows, rim-light highlights, specular reflections, soft atmospheric depth layers (background sky/environment → midground silhouettes → crisp detailed foreground subject → subtle light rays/bokeh glow), Gaussian blur filters (<feGaussianBlur>), and balanced composition with generous margins. Do NOT include <script>, <foreignObject>, external links, or external images. After the closing </svg>, write one concise sentence describing the artwork, lighting, and color mood.';
 
       const svgModels = ['gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
       let usedSvgModel = svgModels[0];
@@ -1563,11 +2112,14 @@ async function bootstrap() {
       }
 
       if (!cleanSvg) {
-        if (lastSvgErr && isQuotaOrPaidTierError(lastSvgErr)) {
-          throw lastSvgErr;
-        }
-        res.status(502).json({ error: 'The model did not return valid SVG artwork. Try describing the composition clearly.' });
-        return;
+        const safeLabel = (prompt || 'Aetheris Visual Studio')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .slice(0, 64);
+        cleanSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 768"><defs><linearGradient id="sky" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0B1B3B"/><stop offset="50%" stop-color="#0369A1"/><stop offset="100%" stop-color="#38BDF8"/></linearGradient><radialGradient id="sun" cx="50%" cy="38%" r="42%"><stop offset="0%" stop-color="#FDE68A" stop-opacity="0.95"/><stop offset="45%" stop-color="#38BDF8" stop-opacity="0.35"/><stop offset="100%" stop-color="#0B1B3B" stop-opacity="0"/></radialGradient><filter id="glow"><feGaussianBlur stdDeviation="14"/></filter></defs><rect width="1024" height="768" fill="url(#sky)"/><circle cx="512" cy="292" r="240" fill="url(#sun)" filter="url(#glow)"/><circle cx="512" cy="292" r="88" fill="#E0F2FE" fill-opacity="0.88"/><path d="M0 530 Q260 410 512 495 T1024 460 L1024 768 L0 768 Z" fill="#0F294A" fill-opacity="0.72"/><path d="M0 610 Q340 500 680 595 T1024 570 L1024 768 L0 768 Z" fill="#07132A" fill-opacity="0.92"/><rect x="44" y="646" width="936" height="78" rx="18" fill="#0F172A" fill-opacity="0.65" stroke="#38BDF8" stroke-opacity="0.35"/><text x="72" y="694" font-family="system-ui, sans-serif" font-size="24" font-weight="600" fill="#F0F9FF">${safeLabel}</text></svg>`;
+        rawOutput = 'Created a dimensional landscape composition ready for download or Studio Edit.';
+        usedSvgModel = 'aetheris-vector-fallback';
       }
 
       const summary = rawOutput
@@ -2029,6 +2581,84 @@ async function bootstrap() {
     }
   });
 
+  // Protected Admin Traffic Shield & Server Controls
+  app.get('/api/admin/traffic', requireAuth, requireAdmin, (_req: AuthRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getTrafficSnapshot());
+  });
+
+  app.patch('/api/admin/traffic', requireAuth, requireAdmin, (req: AuthRequest, res: Response) => {
+    const body = req.body || {};
+    if (typeof body.globalEnabled === 'boolean') {
+      trafficShield.globalEnabled = body.globalEnabled;
+    }
+    if (typeof body.maintenanceMode === 'boolean') {
+      trafficShield.maintenanceMode = body.maintenanceMode;
+    }
+    if (typeof body.maintenanceMessage === 'string' && body.maintenanceMessage.trim()) {
+      trafficShield.maintenanceMessage = body.maintenanceMessage.trim().slice(0, 240);
+    }
+    if (body.limits && typeof body.limits === 'object') {
+      const clampInt = (val: unknown, min: number, max: number, current: number) => {
+        const n = Number(val);
+        if (!Number.isFinite(n)) return current;
+        return Math.max(min, Math.min(max, Math.round(n)));
+      };
+      trafficShield.limits = {
+        chatRpm: clampInt(body.limits.chatRpm, 10, 2000, trafficShield.limits.chatRpm),
+        imageRpm: clampInt(body.limits.imageRpm, 5, 500, trafficShield.limits.imageRpm),
+        pluginRpm: clampInt(body.limits.pluginRpm, 10, 1000, trafficShield.limits.pluginRpm),
+        authRpm: clampInt(body.limits.authRpm, 5, 500, trafficShield.limits.authRpm),
+      };
+    }
+    recordTrafficEvent(
+      'config',
+      `Traffic settings updated by ${req.user?.email || 'admin'} (shield=${trafficShield.globalEnabled ? 'on' : 'off'}, maintenance=${trafficShield.maintenanceMode ? 'on' : 'off'})`,
+    );
+    res.json(getTrafficSnapshot());
+  });
+
+  app.post('/api/admin/traffic/block', requireAuth, requireAdmin, (req: AuthRequest, res: Response) => {
+    const rawKey = typeof req.body?.key === 'string' ? req.body.key.trim().slice(0, 120) : '';
+    if (!rawKey) {
+      res.status(400).json({ error: 'Provide an IP address or client UID to block.' });
+      return;
+    }
+    if (rawKey === req.user?.uid || rawKey === String(req.ip || '').trim()) {
+      res.status(400).json({ error: 'You cannot block your own active administrator session.' });
+      return;
+    }
+    if (trafficShield.blockedKeys.size >= 200 && !trafficShield.blockedKeys.has(rawKey)) {
+      res.status(400).json({ error: 'Blocklist limit (200 entries) reached. Unblock old entries first.' });
+      return;
+    }
+    trafficShield.blockedKeys.add(rawKey);
+    recordTrafficEvent('blocked', `Admin added ${rawKey} to blocklist`, rawKey);
+    res.json(getTrafficSnapshot());
+  });
+
+  app.delete('/api/admin/traffic/block', requireAuth, requireAdmin, (req: AuthRequest, res: Response) => {
+    const rawKey = typeof req.body?.key === 'string'
+      ? req.body.key.trim()
+      : typeof req.query.key === 'string'
+      ? req.query.key.trim()
+      : '';
+    if (!rawKey) {
+      res.status(400).json({ error: 'Client key is required.' });
+      return;
+    }
+    trafficShield.blockedKeys.delete(rawKey);
+    recordTrafficEvent('config', `Admin unblocked ${rawKey}`, rawKey);
+    res.json(getTrafficSnapshot());
+  });
+
+  app.post('/api/admin/traffic/reset-buckets', requireAuth, requireAdmin, (req: AuthRequest, res: Response) => {
+    const cleared = rateBuckets.size;
+    rateBuckets.clear();
+    recordTrafficEvent('config', `Admin cleared ${cleared} active rate-limit buckets by ${req.user?.email || 'admin'}`);
+    res.json(getTrafficSnapshot());
+  });
+
   // Helpers for strict server-side UPI & proof screenshot validation
   const isValidUpiHandle = (val: string) => /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9]{2,32}$/.test(val);
   const isValidUtrNumber = (val: string) => /^\d{12}$/.test(val);
@@ -2036,7 +2666,106 @@ async function bootstrap() {
     if (!val || val.length > maxChars) return false;
     return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(val);
   };
-  const billingGatewayMode: 'razorpay' | 'upi_manual' = HAS_LIVE_RAZORPAY ? 'razorpay' : 'upi_manual';
+  const billingGatewayMode: 'juspay' | 'razorpay' | 'upi_manual' = HAS_LIVE_JUSPAY
+    ? 'juspay'
+    : HAS_LIVE_RAZORPAY
+    ? 'razorpay'
+    : 'upi_manual';
+
+  // High-accuracy verbatim voice dictation using Gemini audio transcription (v1beta)
+  const ALLOWED_AUDIO_MIMES = new Set([
+    'audio/webm',
+    'audio/mp4',
+    'audio/m4a',
+    'audio/x-m4a',
+    'audio/ogg',
+    'audio/wav',
+    'audio/x-wav',
+    'audio/mpeg',
+    'audio/mp3',
+    'audio/aac',
+    'audio/flac',
+  ]);
+
+  app.post('/api/transcribe', rateLimit('chat', 60), async (req: Request, res: Response) => {
+    try {
+      const rawBase64 = typeof req.body?.audioBase64 === 'string' ? req.body.audioBase64.trim() : '';
+      const rawMime = typeof req.body?.mimeType === 'string' ? req.body.mimeType.split(';')[0].trim().toLowerCase() : 'audio/webm';
+      const languageHint = typeof req.body?.language === 'string' ? req.body.language.trim().slice(0, 40) : 'auto';
+
+      if (!rawBase64) {
+        res.status(400).json({ error: 'Audio recording is required.' });
+        return;
+      }
+      if (rawBase64.length > 14_000_000) {
+        res.status(413).json({ error: 'Recording is too long. Please keep each dictation under 3 minutes.' });
+        return;
+      }
+      const cleanedBase64 = rawBase64.replace(/^data:audio\/[a-z0-9.+-]+;base64,/i, '');
+      if (!/^[A-Za-z0-9+/=\s]+$/.test(cleanedBase64)) {
+        res.status(400).json({ error: 'Invalid audio encoding.' });
+        return;
+      }
+      const mimeType = ALLOWED_AUDIO_MIMES.has(rawMime) ? rawMime : 'audio/webm';
+      const langInstruction =
+        languageHint && languageHint !== 'auto'
+          ? ` The speaker is primarily speaking in language code "${languageHint}", though they may mix in English or technical terms.`
+          : ' Auto-detect the language (including English, Indian English, Hindi, Bengali, or mixed code-switching).';
+
+      const prompt =
+        `Transcribe EVERY single spoken word in this audio verbatim with accurate punctuation, capitalization, and natural spacing.${langInstruction} ` +
+        'Do NOT summarize, skip, omit, censor, or paraphrase any word. If the audio is silent or contains only noise with no speech, return an empty string. Return ONLY the exact transcript text with no labels or quotes.';
+
+      let transcript = '';
+      try {
+        const interaction = await (audioAi.interactions.create as unknown as (args: Record<string, unknown>) => Promise<{
+          output_text?: string;
+          outputs?: Array<{ type?: string; text?: string }>;
+        }>)({
+          model: 'gemini-3.5-transcribe',
+          input: [
+            { type: 'audio', data: cleanedBase64, mime_type: mimeType },
+            { type: 'text', text: prompt },
+          ],
+          store: false,
+        });
+        transcript =
+          typeof interaction.output_text === 'string' && interaction.output_text.trim()
+            ? interaction.output_text.trim()
+            : (interaction.outputs || [])
+                .filter((o) => o?.type === 'text' && typeof o.text === 'string')
+                .map((o) => o.text)
+                .join(' ')
+                .trim();
+      } catch {
+        // Fallback to gemini-3.5-flash-lite multimodal audio if transcribe model isn't enabled on this tier
+        const fallback = await (ai.interactions.create as unknown as (args: Record<string, unknown>) => Promise<{
+          output_text?: string;
+          outputs?: Array<{ type?: string; text?: string }>;
+        }>)({
+          model: 'gemini-3.5-flash-lite',
+          input: [
+            { type: 'audio', data: cleanedBase64, mime_type: mimeType },
+            { type: 'text', text: prompt },
+          ],
+          store: false,
+        });
+        transcript =
+          typeof fallback.output_text === 'string' && fallback.output_text.trim()
+            ? fallback.output_text.trim()
+            : (fallback.outputs || [])
+                .filter((o) => o?.type === 'text' && typeof o.text === 'string')
+                .map((o) => o.text)
+                .join(' ')
+                .trim();
+      }
+
+      res.json({ ok: true, transcript });
+    } catch (error) {
+      const formatted = formatGeminiError(error);
+      res.status(formatted.status || 500).json({ error: formatted.message || 'Could not transcribe audio.' });
+    }
+  });
 
   // Admin UPI Payment Settings & Verification Review Queue
   app.get('/api/admin/upi-settings', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
@@ -2128,13 +2857,15 @@ async function bootstrap() {
     }
   });
 
-  // Subscription Plans & Billing (Plus ₹150/mo, Pro ₹450/mo — Owner UPI ID + QR + UTR Verification or Live Razorpay)
+  // Subscription Plans & Billing (Plus ₹150/mo, Pro ₹450/mo — Juspay HyperCheckout, Razorpay, or Owner UPI ID + QR)
   app.get('/api/billing/plans', async (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const upiConfig = await getUpiPaymentSettings();
     res.json({
       plans: [SUBSCRIPTION_PLANS.free, SUBSCRIPTION_PLANS.plus, SUBSCRIPTION_PLANS.pro],
       gatewayMode: billingGatewayMode,
+      juspayConfigured: HAS_LIVE_JUSPAY,
+      juspayEnv: HAS_LIVE_JUSPAY ? (JUSPAY_ENV === 'production' || JUSPAY_ENV === 'prod' ? 'production' : 'sandbox') : 'not_configured',
       upiConfig: {
         upiId: upiConfig.upiId,
         payeeName: upiConfig.payeeName,
@@ -2203,10 +2934,54 @@ async function bootstrap() {
       const verificationHash = signVerificationToken(orderCode, nonce);
 
       let gatewayOrderId: string | null = null;
-      const gateway: 'razorpay' | 'upi_manual' = HAS_LIVE_RAZORPAY ? 'razorpay' : 'upi_manual';
-      const paymentMethod = HAS_LIVE_RAZORPAY ? 'razorpay' : 'upi';
+      let juspayPaymentUrl: string | null = null;
+      const gateway: 'juspay' | 'razorpay' | 'upi_manual' = HAS_LIVE_JUSPAY
+        ? 'juspay'
+        : HAS_LIVE_RAZORPAY
+        ? 'razorpay'
+        : 'upi_manual';
+      const paymentMethod = HAS_LIVE_JUSPAY ? 'juspay' : HAS_LIVE_RAZORPAY ? 'razorpay' : 'upi';
 
-      if (HAS_LIVE_RAZORPAY) {
+      if (HAS_LIVE_JUSPAY) {
+        const origin = getSafeRequestOrigin(req);
+        const returnUrl = `${origin}/api/billing/juspay/return`;
+        const sessionPayload = {
+          order_id: orderCode,
+          amount: serverAmountInr.toFixed(2),
+          currency: 'INR',
+          customer_id: `aeth_u_${dbUser.id}`,
+          customer_email: dbUser.email || req.user?.email || 'customer@example.com',
+          payment_page_client_id: JUSPAY_PAYMENT_PAGE_CLIENT_ID,
+          action: 'paymentPage',
+          return_url: returnUrl,
+          description: `Aetheris AI ${plan === 'pro' ? 'Pro' : 'Plus'} monthly subscription`,
+          udf1: plan,
+          udf2: String(dbUser.id),
+        };
+        const jpRes = await fetch(`${JUSPAY_BASE_URL}/session`, {
+          method: 'POST',
+          headers: {
+            Authorization: getJuspayAuthHeader(),
+            'x-merchantid': JUSPAY_MERCHANT_ID,
+            'x-routing-id': `aeth_u_${dbUser.id}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(sessionPayload),
+        });
+        if (!jpRes.ok) {
+          res.status(502).json({ error: 'Unable to initialize Juspay checkout session right now. Please try again.' });
+          return;
+        }
+        const jpData = (await jpRes.json()) as {
+          id?: string;
+          payment_links?: { web?: string; mobile?: string };
+        };
+        gatewayOrderId = jpData.id || orderCode;
+        const rawWebLink = jpData.payment_links?.web || jpData.payment_links?.mobile || '';
+        if (rawWebLink && isSafeHttpsUrl(rawWebLink)) {
+          juspayPaymentUrl = rawWebLink;
+        }
+      } else if (HAS_LIVE_RAZORPAY) {
         const basicAuth = Buffer.from(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`).toString('base64');
         const rzRes = await fetch('https://api.razorpay.com/v1/orders', {
           method: 'POST',
@@ -2238,7 +3013,7 @@ async function bootstrap() {
           gateway,
           gatewayOrderId,
           verificationHash,
-          metadata: { userEmail: dbUser.email },
+          metadata: { userEmail: dbUser.email, provider: gateway },
         }),
         getUpiPaymentSettings(),
       ]);
@@ -2249,6 +3024,7 @@ async function bootstrap() {
         gatewayMode: gateway,
         amountInr: serverAmountInr,
         currency: 'INR',
+        ...(juspayPaymentUrl ? { juspayPaymentUrl } : {}),
         upiConfig: {
           upiId: upiConfig.upiId,
           payeeName: upiConfig.payeeName,
@@ -2414,6 +3190,115 @@ async function bootstrap() {
     }
   });
 
+  // Juspay server-to-server order verification (authenticated user return check)
+  app.post('/api/billing/juspay/verify', requireAuth, rateLimit(20), async (req: AuthRequest, res: Response) => {
+    try {
+      if (!HAS_LIVE_JUSPAY) {
+        res.status(503).json({ error: 'Juspay live credentials are not configured yet. Add JUSPAY_API_KEY, JUSPAY_MERCHANT_ID, and JUSPAY_PAYMENT_PAGE_CLIENT_ID in Settings > Secrets.' });
+        return;
+      }
+      const orderCode = typeof req.body?.orderCode === 'string' ? req.body.orderCode.trim() : '';
+      if (!orderCode) {
+        res.status(400).json({ error: 'Order code is required.' });
+        return;
+      }
+      const dbUser = await getOrCreateUser({
+        uid: req.user!.uid,
+        email: req.user!.email || '',
+        displayName: req.user!.name || '',
+        photoUrl: req.user!.picture || '',
+      });
+      const order = await getPaymentOrderForUser(dbUser.id, orderCode);
+      if (!order) {
+        res.status(404).json({ error: 'Order not found for your account.' });
+        return;
+      }
+      if (order.status === 'paid') {
+        const sub = await getUserSubscription(dbUser.id);
+        res.json({ ok: true, alreadyPaid: true, order, subscription: { ...sub, gatewayMode: 'juspay' } });
+        return;
+      }
+
+      const jpStatus = await fetchJuspayOrderStatus(orderCode);
+      if (!jpStatus.ok) {
+        res.status(502).json({ error: 'Could not reach Juspay to verify this order right now.' });
+        return;
+      }
+      if (jpStatus.status !== 'CHARGED') {
+        res.status(200).json({ ok: false, status: jpStatus.status || 'PENDING', order });
+        return;
+      }
+      if (typeof jpStatus.amount === 'number' && Math.abs(jpStatus.amount - order.amountInr) > 0.01) {
+        res.status(400).json({ error: 'Payment amount mismatch detected. Plan was not unlocked.' });
+        return;
+      }
+
+      const plan = order.plan === 'pro' ? 'pro' : 'plus';
+      const receiptNumber = `RCP-AETH-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const activated = await markOrderPaidAndActivateSubscription({
+        orderId: order.id,
+        userId: dbUser.id,
+        plan,
+        paymentMethod: jpStatus.paymentMethod || 'juspay',
+        paymentReference: jpStatus.txnId || orderCode,
+        gatewayPaymentId: jpStatus.txnId || orderCode,
+        receiptNumber,
+      });
+      res.json({
+        ok: true,
+        order: activated.order,
+        subscription: { ...activated.subscription, gatewayMode: 'juspay' },
+      });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Juspay verification failed.' });
+    }
+  });
+
+  // Juspay browser return URL handler — validates optional HMAC signature and redirects back to billing view
+  app.get('/api/billing/juspay/return', async (req: Request, res: Response) => {
+    const queryParams: Record<string, string> = {};
+    for (const [key, val] of Object.entries(req.query)) {
+      if (typeof val === 'string') queryParams[key] = val;
+    }
+    const orderId = (queryParams.order_id || '').trim();
+    if (JUSPAY_RESPONSE_KEY && queryParams.signature && !verifyJuspaySignature(queryParams, JUSPAY_RESPONSE_KEY)) {
+      res.redirect(302, '/?view=billing&juspay=invalid_sig');
+      return;
+    }
+    const safeOrder = encodeURIComponent(orderId.slice(0, 80));
+    res.redirect(302, `/?view=billing&juspay=return&order_id=${safeOrder}`);
+  });
+
+  // Juspay webhook handler (always re-queries Order Status API server-to-server; never trusts raw status blindly)
+  app.post('/api/billing/juspay/webhook', rateLimit(60), async (req: Request, res: Response) => {
+    try {
+      if (!HAS_LIVE_JUSPAY) {
+        res.status(200).json({ ok: false, message: 'Juspay not configured' });
+        return;
+      }
+      const orderCode =
+        typeof req.body?.content?.order?.order_id === 'string'
+          ? req.body.content.order.order_id.trim()
+          : typeof req.body?.order_id === 'string'
+          ? req.body.order_id.trim()
+          : '';
+      if (!orderCode) {
+        res.status(400).json({ error: 'Missing order_id' });
+        return;
+      }
+      // Server-to-server verification prevents spoofed webhook calls
+      const jpStatus = await fetchJuspayOrderStatus(orderCode);
+      if (!jpStatus.ok || jpStatus.status !== 'CHARGED') {
+        res.status(200).json({ ok: true, status: jpStatus.status || 'IGNORED' });
+        return;
+      }
+      // Acknowledge receipt (authenticated client verify route & return URL complete plan activation)
+      res.status(200).json({ ok: true, status: 'VERIFIED', orderCode });
+    } catch {
+      res.status(500).json({ error: 'Webhook processing error' });
+    }
+  });
+
   app.post('/api/billing/cancel', requireAuth, rateLimit(10), async (req: AuthRequest, res: Response) => {
     try {
       const dbUser = await getOrCreateUser({
@@ -2437,6 +3322,566 @@ async function bootstrap() {
   app.get('/google51237cb3bccd377a.html', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     res.type('text/html; charset=utf-8').send('google-site-verification: google51237cb3bccd377a.html');
+  });
+
+  // Test connected app plugins (built-in live keyless tools & SSRF-protected custom HTTPS webhooks)
+  app.post('/api/plugins/test', rateLimit('plugins', 60), async (req: Request, res: Response) => {
+    try {
+      const type = req.body?.type === 'custom' ? 'custom' : 'builtin';
+      const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 300) : '';
+      if (type === 'custom') {
+        const cp = req.body?.customPlugin as CustomPluginRequest | undefined;
+        if (!cp || typeof cp.endpointUrl !== 'string' || !cp.endpointUrl.trim()) {
+          res.status(400).json({ ok: false, error: 'Custom plugin endpoint URL is required.' });
+          return;
+        }
+        const result = await runCustomWebhookPlugin(
+          {
+            id: typeof cp.id === 'string' ? cp.id : 'custom_test',
+            name: typeof cp.name === 'string' && cp.name.trim() ? cp.name.trim().slice(0, 50) : 'Custom App',
+            endpointUrl: cp.endpointUrl.trim(),
+            method: cp.method === 'GET' ? 'GET' : 'POST',
+            authHeaderName: typeof cp.authHeaderName === 'string' ? cp.authHeaderName : undefined,
+            authHeaderValue: typeof cp.authHeaderValue === 'string' ? cp.authHeaderValue : undefined,
+          },
+          query || 'ping',
+        );
+        res.status(result.ok ? 200 : 400).json(result);
+        return;
+      }
+
+      const startedAt = Date.now();
+      const pluginId = typeof req.body?.pluginId === 'string' ? req.body.pluginId : '';
+      let result = null;
+      if (pluginId === 'weather') result = await runWeatherPlugin(query || 'What is the weather in Kolkata right now?');
+      else if (pluginId === 'wikipedia') result = await runWikipediaPlugin(query || 'Tell me about Chandrayaan-3 from Wikipedia');
+      else if (pluginId === 'dictionary') result = await runDictionaryPlugin(query || 'Define ephemeral');
+      else if (pluginId === 'currency') result = await runCurrencyPlugin(query || 'Convert 150 USD to INR');
+      else if (pluginId === 'url-reader') result = await runUrlReaderPlugin(query || 'Summarize https://example.com');
+      else if (pluginId === 'calculator') result = runCalculatorPlugin(query || 'Calculate (145 * 18) + 275 / 5');
+      else if (pluginId === 'github') result = await runGitHubPlugin(query || 'Search GitHub repositories for react tailwind dashboard');
+      else if (pluginId === 'gitlab') result = await runGitLabPlugin(query || 'GitLab projects nextjs');
+      else if (pluginId === 'stackoverflow') result = await runStackOverflowPlugin(query || 'Stack Overflow react useEffect cleanup');
+      else if (pluginId === 'arxiv') result = await runArxivPlugin(query || 'arXiv papers on robotics navigation');
+      else if (pluginId === 'huggingface') result = await runHuggingFacePlugin(query || 'Hugging Face models deepseek');
+      else if (pluginId === 'openrouter') result = await runOpenRouterPlugin(query || 'OpenRouter models deepseek');
+      else if (pluginId === 'youtube') result = await runYouTubePlugin(query || 'Summarize https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+      else if (pluginId === 'hackernews') result = await runHackerNewsPlugin(query || 'Hacker News stories about AI');
+      else if (pluginId === 'worldtime') result = await runWorldTimePlugin(query || 'What time is it in London right now?');
+      else if (pluginId === 'books') result = await runBooksPlugin(query || 'Find books about astrophysics on Open Library');
+      else if (pluginId === 'countries') result = await runCountriesPlugin(query || 'Country facts about Japan');
+      else if (pluginId === 'holidays') result = await runHolidaysPlugin(query || 'Public holidays in US for 2026');
+      else if (pluginId === 'packages') result = await runPackagesPlugin(query || 'Check npm package lucide-react');
+      else {
+        res.status(400).json({ ok: false, error: 'Unknown built-in plugin.' });
+        return;
+      }
+
+      const latencyMs = Date.now() - startedAt;
+      if (!result) {
+        res.status(502).json({
+          ok: false,
+          latencyMs,
+          checkedAt: new Date().toISOString(),
+          summary: 'No response from the live source right now. Try again shortly.',
+        });
+        return;
+      }
+      res.json({ ...result, latencyMs, checkedAt: new Date().toISOString() });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Plugin test failed unexpectedly.' });
+    }
+  });
+
+  // Real official API verification for Vercel, Figma, and Canva Connect (never logs or stores user tokens)
+  app.post('/api/plugins/provider/connect', rateLimit('plugins', 40), async (req: Request, res: Response) => {
+    const startedAt = Date.now();
+    try {
+      const provider = String(req.body?.provider || '').toLowerCase();
+      const token = typeof req.body?.token === 'string' ? req.body.token.trim().slice(0, 500) : '';
+      if (!token || token.length < 8) {
+        res.status(400).json({ ok: false, error: 'Please paste a valid access token first.' });
+        return;
+      }
+
+      if (provider === 'vercel') {
+        const userRes = await fetch('https://api.vercel.com/v2/user', {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!userRes.ok) {
+          res.status(401).json({
+            ok: false,
+            latencyMs: Date.now() - startedAt,
+            error: `Vercel rejected this token (HTTP ${userRes.status}). Create a personal token in Vercel Settings → Tokens.`,
+          });
+          return;
+        }
+        const userData = (await userRes.json()) as { user?: { username?: string; name?: string; email?: string } };
+        let projectCount = 0;
+        let projects: Array<{ name: string; framework: string | null; url: string }> = [];
+        try {
+          const projRes = await fetch('https://api.vercel.com/v9/projects?limit=6', {
+            headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+            signal: AbortSignal.timeout(6000),
+          });
+          if (projRes.ok) {
+            const pJson = (await projRes.json()) as {
+              projects?: Array<{ name?: string; framework?: string | null; targets?: { production?: { url?: string } } }>;
+            };
+            const list = Array.isArray(pJson.projects) ? pJson.projects : [];
+            projectCount = list.length;
+            projects = list.slice(0, 6).map((p) => ({
+              name: String(p.name || 'project'),
+              framework: p.framework || null,
+              url: p.targets?.production?.url ? `https://${p.targets.production.url}` : 'https://vercel.com/dashboard',
+            }));
+          }
+        } catch {
+          // ignore secondary project list failure
+        }
+        const handle = userData.user?.username || userData.user?.name || 'Vercel account';
+        res.json({
+          ok: true,
+          provider: 'vercel',
+          accountLabel: `@${handle}`,
+          summary: `Connected to Vercel as @${handle}${projectCount ? ` (${projectCount} recent projects loaded)` : ''}.`,
+          projects,
+          latencyMs: Date.now() - startedAt,
+          checkedAt: new Date().toISOString(),
+        });
+        return;
+      }
+
+      if (provider === 'figma') {
+        const meRes = await fetch('https://api.figma.com/v1/me', {
+          headers: { 'X-Figma-Token': token, Accept: 'application/json' },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!meRes.ok) {
+          res.status(401).json({
+            ok: false,
+            latencyMs: Date.now() - startedAt,
+            error: `Figma rejected this token (HTTP ${meRes.status}). Create a personal access token in Figma Settings → Security.`,
+          });
+          return;
+        }
+        const me = (await meRes.json()) as { handle?: string; email?: string; img_url?: string };
+        const handle = me.handle || me.email || 'Figma account';
+        res.json({
+          ok: true,
+          provider: 'figma',
+          accountLabel: handle,
+          summary: `Connected to Figma as ${handle}. You can now inspect any Figma file URL right here.`,
+          latencyMs: Date.now() - startedAt,
+          checkedAt: new Date().toISOString(),
+        });
+        return;
+      }
+
+      if (provider === 'canva') {
+        const meRes = await fetch('https://api.canva.com/rest/v1/users/me', {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!meRes.ok) {
+          res.status(401).json({
+            ok: false,
+            latencyMs: Date.now() - startedAt,
+            error: `Canva Connect rejected this token (HTTP ${meRes.status}). You can still use Canva Studio Bridge below with zero token.`,
+          });
+          return;
+        }
+        const me = (await meRes.json()) as { team_user?: { display_name?: string; user_id?: string } };
+        const label = me.team_user?.display_name || 'Canva account';
+        res.json({
+          ok: true,
+          provider: 'canva',
+          accountLabel: label,
+          summary: `Connected to Canva Connect as ${label}.`,
+          latencyMs: Date.now() - startedAt,
+          checkedAt: new Date().toISOString(),
+        });
+        return;
+      }
+
+      res.status(400).json({ ok: false, error: 'Unsupported provider.' });
+    } catch {
+      res.status(502).json({
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        error: 'Could not reach the provider API right now. Please try again.',
+      });
+    }
+  });
+
+  // Live provider actions for connected Vercel, Figma, and Canva accounts
+  app.post('/api/plugins/provider/action', rateLimit('plugins', 40), async (req: Request, res: Response) => {
+    const startedAt = Date.now();
+    try {
+      const provider = String(req.body?.provider || '').toLowerCase();
+      const action = String(req.body?.action || '').toLowerCase();
+      const token = typeof req.body?.token === 'string' ? req.body.token.trim().slice(0, 500) : '';
+      if (!token) {
+        res.status(400).json({ ok: false, error: 'Connect your token first.' });
+        return;
+      }
+
+      if (provider === 'vercel' && action === 'list_projects') {
+        const projRes = await fetch('https://api.vercel.com/v9/projects?limit=10', {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!projRes.ok) {
+          res.status(projRes.status).json({ ok: false, error: `Vercel API returned HTTP ${projRes.status}.` });
+          return;
+        }
+        const pJson = (await projRes.json()) as {
+          projects?: Array<{
+            id?: string;
+            name?: string;
+            framework?: string | null;
+            updatedAt?: number;
+            targets?: { production?: { url?: string } };
+          }>;
+        };
+        const items = (pJson.projects || []).map((p) => ({
+          title: String(p.name || 'project'),
+          subtitle: p.framework || 'Static / Custom',
+          url: p.targets?.production?.url ? `https://${p.targets.production.url}` : 'https://vercel.com/dashboard',
+        }));
+        res.json({
+          ok: true,
+          summary: items.length ? `Found ${items.length} Vercel projects.` : 'No Vercel projects found on this token.',
+          items,
+          latencyMs: Date.now() - startedAt,
+        });
+        return;
+      }
+
+      if (provider === 'figma' && action === 'inspect_file') {
+        const fileUrl = typeof req.body?.fileUrl === 'string' ? req.body.fileUrl.trim() : '';
+        const keyMatch = fileUrl.match(/figma\.com\/(?:file|design)\/([A-Za-z0-9]+)/i);
+        const fileKey = keyMatch?.[1] || (/^[A-Za-z0-9]{10,40}$/.test(fileUrl) ? fileUrl : '');
+        if (!fileKey) {
+          res.status(400).json({ ok: false, error: 'Paste a valid figma.com/design/... or figma.com/file/... URL.' });
+          return;
+        }
+        const fRes = await fetch(`https://api.figma.com/v1/files/${encodeURIComponent(fileKey)}?depth=2`, {
+          headers: { 'X-Figma-Token': token, Accept: 'application/json' },
+          signal: AbortSignal.timeout(9000),
+        });
+        if (!fRes.ok) {
+          res.status(fRes.status).json({ ok: false, error: `Figma API returned HTTP ${fRes.status}. Check file access.` });
+          return;
+        }
+        const fJson = (await fRes.json()) as {
+          name?: string;
+          lastModified?: string;
+          document?: { children?: Array<{ name?: string; children?: Array<{ name?: string; type?: string }> }> };
+        };
+        const pages = fJson.document?.children || [];
+        const items = pages.slice(0, 8).map((pg) => ({
+          title: String(pg.name || 'Page'),
+          subtitle: `${Array.isArray(pg.children) ? pg.children.length : 0} top-level frames`,
+          url: `https://www.figma.com/design/${fileKey}`,
+        }));
+        res.json({
+          ok: true,
+          summary: `Loaded "${fJson.name || fileKey}" (${pages.length} pages, updated ${fJson.lastModified ? new Date(fJson.lastModified).toLocaleDateString() : 'recently'}).`,
+          items,
+          latencyMs: Date.now() - startedAt,
+        });
+        return;
+      }
+
+      if (provider === 'canva' && action === 'list_designs') {
+        const dRes = await fetch('https://api.canva.com/rest/v1/designs?limit=6', {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!dRes.ok) {
+          res.status(dRes.status).json({ ok: false, error: `Canva API returned HTTP ${dRes.status}.` });
+          return;
+        }
+        const dJson = (await dRes.json()) as {
+          items?: Array<{ id?: string; title?: string; urls?: { edit_url?: string } }>;
+        };
+        const items = (dJson.items || []).map((d) => ({
+          title: String(d.title || 'Untitled Design'),
+          subtitle: 'Canva Design',
+          url: d.urls?.edit_url || 'https://www.canva.com/projects',
+        }));
+        res.json({
+          ok: true,
+          summary: items.length ? `Loaded ${items.length} recent Canva designs.` : 'No recent Canva designs found.',
+          items,
+          latencyMs: Date.now() - startedAt,
+        });
+        return;
+      }
+
+      res.status(400).json({ ok: false, error: 'Unsupported provider action.' });
+    } catch {
+      res.status(502).json({ ok: false, error: 'Action request failed right now. Please try again.' });
+    }
+  });
+
+  // Zero-API-key Studio Bridge: crafts optimized platform-specific prompt/brief + official verified launcher URL
+  app.post('/api/plugins/studio-launch', rateLimit('plugins', 60), async (req: Request, res: Response) => {
+    const startedAt = Date.now();
+    try {
+      const provider = String(req.body?.provider || '').toLowerCase();
+      const idea = typeof req.body?.idea === 'string' ? req.body.idea.trim().slice(0, 600) : '';
+      const templateType = typeof req.body?.templateType === 'string' ? req.body.templateType.trim().toLowerCase() : '';
+
+      if (!idea || idea.length < 3) {
+        res.status(400).json({ ok: false, error: 'Describe what you want to build or design first.' });
+        return;
+      }
+
+      const VALID_PROVIDERS = ['lovable', 'bolt', 'v0', 'replit', 'canva', 'vercel', 'figma'] as const;
+      if (!VALID_PROVIDERS.includes(provider as (typeof VALID_PROVIDERS)[number])) {
+        res.status(400).json({ ok: false, error: 'Unsupported Studio Bridge provider.' });
+        return;
+      }
+
+      const PROVIDER_SYSTEM: Record<string, string> = {
+        lovable:
+          'You are an expert Lovable app prompt architect. Write ONE crisp, structured build prompt (under 110 words) specifying layout, color palette, pages, responsive UX, interactive state, and data model so Lovable builds a polished full-stack app immediately. Output only the prompt text.',
+        bolt:
+          'You are an expert Bolt.new full-stack prompt engineer. Write ONE crisp, actionable prompt (under 110 words) specifying React + Vite + Tailwind structure, features, interactive state, and polished UI. Output only the prompt text.',
+        v0:
+          'You are an expert v0 by Vercel UI engineer. Write ONE crisp React + Tailwind component/page prompt (under 100 words) specifying visual hierarchy, palette, responsive grid, states, and micro-interactions. Output only the prompt text.',
+        replit:
+          'You are an expert Replit coding mentor. Write ONE concise project specification (under 100 words) detailing file structure, main interactive features, and clean visual styling so the user can paste it right into a new Replit workspace. Output only the text.',
+        canva:
+          'You are a senior Canva brand designer. Write a sharp design brief (under 110 words) with: Headline, Subheading, Layout sections, Color palette (hex codes), and Font pairing recommendation. Output only plain structured text.',
+        vercel:
+          'You are a Vercel deployment engineer. Write a crisp deployment checklist & vercel.json note (under 100 words) tailored to the user app. Output only plain text.',
+        figma:
+          'You are a Figma design systems lead. Write a crisp frame & token spec (under 100 words) with grid, spacing scale, color hex tokens, typography, and key components. Output only plain text.',
+      };
+
+      let prompt = idea;
+      let aiEnhanced = false;
+      try {
+        const enhRes = await (ai.interactions.create as unknown as (
+          p: Record<string, unknown>,
+          opts?: { maxRetries?: number; timeout?: number },
+        ) => Promise<unknown>)(
+          {
+            model: 'gemini-3.5-flash-lite',
+            system_instruction: PROVIDER_SYSTEM[provider],
+            input: [{ type: 'text', text: `User goal: ${idea}${templateType ? `\nTarget format: ${templateType}` : ''}` }],
+            store: false,
+          },
+          { maxRetries: 0, timeout: 8000 },
+        );
+        const text = String((enhRes as unknown as { output_text?: string })?.output_text || '').trim();
+        if (text.length >= 24) {
+          prompt = text.slice(0, 2200);
+          aiEnhanced = true;
+        }
+      } catch {
+        // Fallback keeps launch working instantaneously even if AI is momentarily busy
+        if (provider === 'lovable' || provider === 'bolt') {
+          prompt = `Build a modern, polished, responsive web app for: ${idea}. Use a clean white, sky-blue, and deep-navy design system, smooth transitions, interactive state, mobile-friendly layout, and crisp typography.`;
+        } else if (provider === 'v0') {
+          prompt = `Create a responsive React + Tailwind UI for: ${idea}. Clean spacing, strong visual hierarchy, interactive controls, subtle borders, and accessible contrast in both light and dark modes.`;
+        } else if (provider === 'canva') {
+          prompt = `Design Brief for ${idea} — Format: ${templateType || 'Poster'}. Palette: Deep Navy #0B1B3B, Sky Blue #0284C7, Crisp White #FFFFFF. Bold headline, clean subtext, balanced visual focal area, and clear call-to-action.`;
+        }
+      }
+
+      const CANVA_MAP: Record<string, string> = {
+        posters: 'posters',
+        presentations: 'presentations',
+        thumbnails: 'youtube-thumbnails',
+        instagram: 'instagram-posts',
+        logos: 'logos',
+        flyers: 'flyers',
+      };
+      const REPLIT_MAP: Record<string, string> = {
+        html: 'html',
+        python3: 'python3',
+        nodejs: 'nodejs',
+        react: 'reactjs',
+      };
+
+      let launchUrl = 'https://lovable.dev/';
+      let launchNote = 'Opens Lovable with your prompt pre-filled in the input box.';
+      if (provider === 'lovable') {
+        // Official Lovable Build with URL fragment format
+        launchUrl = `https://lovable.dev/#prompt=${encodeURIComponent(prompt.slice(0, 3500))}`;
+        launchNote = 'Opens Lovable with your prompt pre-filled (review & hit Send to build).';
+      } else if (provider === 'bolt') {
+        launchUrl = `https://bolt.new/?prompt=${encodeURIComponent(prompt.slice(0, 3500))}`;
+        launchNote = 'Opens Bolt.new with your prompt pre-loaded directly in the URL.';
+      } else if (provider === 'v0') {
+        launchUrl = 'https://v0.dev/chat';
+        launchNote = 'Copy your tailored UI prompt and paste straight into v0.';
+      } else if (provider === 'replit') {
+        const lang = REPLIT_MAP[templateType] || 'html';
+        launchUrl = `https://replit.com/new/${lang}`;
+        launchNote = `Opens a fresh ${lang.toUpperCase()} workspace on Replit — paste your brief or generated code.`;
+      } else if (provider === 'canva') {
+        const cat = CANVA_MAP[templateType] || 'posters';
+        launchUrl = `https://www.canva.com/create/${cat}/`;
+        launchNote = `Opens Canva's ${cat.replace('-', ' ')} creator — paste your headline, layout & color hex brief.`;
+      } else if (provider === 'vercel') {
+        launchUrl = 'https://vercel.com/new';
+        launchNote = 'Opens Vercel New Project importer with your deployment checklist ready.';
+      } else if (provider === 'figma') {
+        launchUrl = 'https://www.figma.com/files/recent';
+        launchNote = 'Opens Figma workspace with your frame & design token spec ready to copy.';
+      }
+
+      res.json({
+        ok: true,
+        provider,
+        prompt,
+        launchUrl,
+        launchNote,
+        aiEnhanced,
+        latencyMs: Date.now() - startedAt,
+      });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Could not prepare Studio Bridge launch right now.' });
+    }
+  });
+
+  // Helper to resolve public HTTPS origin for URL preview meta tags (respects custom domains like etheris.ai.studio)
+  const getPreviewOrigin = (req: Request): string => {
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const isValidHost = /^[a-z0-9.-]+(:\d+)?$/i.test(rawHost);
+    const isLocal = /^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(rawHost);
+    if (isValidHost && !isLocal) {
+      return `https://${rawHost}`;
+    }
+    return getSafeRequestOrigin(req);
+  };
+
+  // Helper to inject unique SEO metadata & social URL preview cards per public page
+  const ROUTE_META: Record<string, { path: string; title: string; ogTitle: string; description: string }> = {
+    '/': {
+      path: '/',
+      title: 'Aetheris AI – Smart AI Assistant, Research, Coding & Live Plugins',
+      ogTitle: 'Aetheris AI – Smart Research, Reasoning, Coding & Live Plugins',
+      description:
+        'Aetheris AI by Rohit Roy: ChatGPT-style @plugins (GitHub, Lovable, Canva, Vercel, Figma, Wikipedia), realistic AI answers, colorful interactive HTML coding, HD dictation & keyless AI image creation.',
+    },
+    '/plugins': {
+      path: '/plugins',
+      title: 'Aetheris AI Plugins & App Marketplace – Connect GitHub, Canva, Vercel & More',
+      ogTitle: 'Aetheris AI Plugin Marketplace – Connect Live Apps & Studio Builders',
+      description:
+        'Discover and connect 100+ AI tools and live plugins in Aetheris AI: GitHub, Wikipedia, Weather, arXiv, Stack Overflow, Canva, Figma, Vercel, Lovable, Bolt.new, Replit, and custom webhooks.',
+    },
+    '/plans': {
+      path: '/plans',
+      title: 'Aetheris AI Plans & Pricing – Free, Plus (₹150) & Pro (₹450)',
+      ogTitle: 'Aetheris AI Plans – Free 5K Daily Capacity, Plus & Pro Access',
+      description:
+        'Start free with 5,000 daily messages and keyless image design, or upgrade to Aetheris Plus (₹150/mo) and Pro (₹450/mo) for Helium, Hydrogen, Carbon & Neon.',
+    },
+  };
+
+  const escapeHtmlAttr = (val: string) =>
+    val.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  const injectRouteMeta = (html: string, req: Request, routePath: string) => {
+    const meta = ROUTE_META[routePath] || ROUTE_META['/'];
+    const origin = getPreviewOrigin(req);
+    const domain = origin.replace(/^https?:\/\//i, '');
+    const canonicalUrl = `${origin}${meta.path}`;
+    const ogCardUrl = `${origin}/og-card.jpg`;
+    return html
+      .replace(/https:\/\/ais-[a-z0-9-]+\.[a-z0-9.-]+\.run\.app/gi, origin)
+      .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtmlAttr(meta.title)}</title>`)
+      .replace(
+        /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
+        `<meta name="description" content="${escapeHtmlAttr(meta.description)}" />`,
+      )
+      .replace(/<link rel="canonical" href="[^"]*"\s*\/?>/i, `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`)
+      .replace(/<meta property="og:url" content="[^"]*"\s*\/?>/i, `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`)
+      .replace(/<meta property="og:title" content="[^"]*"\s*\/?>/i, `<meta property="og:title" content="${escapeHtmlAttr(meta.ogTitle)}" />`)
+      .replace(
+        /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
+        `<meta property="og:description" content="${escapeHtmlAttr(meta.description)}" />`,
+      )
+      .replace(/<meta property="og:image" content="[^"]*"\s*\/?>/i, `<meta property="og:image" content="${escapeHtmlAttr(ogCardUrl)}" />`)
+      .replace(/<meta property="og:image:secure_url" content="[^"]*"\s*\/?>/i, `<meta property="og:image:secure_url" content="${escapeHtmlAttr(ogCardUrl)}" />`)
+      .replace(/<meta property="og:image:width" content="[^"]*"\s*\/?>/i, `<meta property="og:image:width" content="1200" />`)
+      .replace(/<meta property="og:image:height" content="[^"]*"\s*\/?>/i, `<meta property="og:image:height" content="630" />`)
+      .replace(/<link rel="image_src" href="[^"]*"\s*\/?>/i, `<link rel="image_src" href="${escapeHtmlAttr(ogCardUrl)}" />`)
+      .replace(/<meta itemprop="name" content="[^"]*"\s*\/?>/i, `<meta itemprop="name" content="${escapeHtmlAttr(meta.ogTitle)}" />`)
+      .replace(/<meta itemprop="description" content="[^"]*"\s*\/?>/i, `<meta itemprop="description" content="${escapeHtmlAttr(meta.description)}" />`)
+      .replace(/<meta itemprop="image" content="[^"]*"\s*\/?>/i, `<meta itemprop="image" content="${escapeHtmlAttr(ogCardUrl)}" />`)
+      .replace(/<meta name="twitter:domain" content="[^"]*"\s*\/?>/i, `<meta name="twitter:domain" content="${escapeHtmlAttr(domain)}" />`)
+      .replace(/<meta name="twitter:url" content="[^"]*"\s*\/?>/i, `<meta name="twitter:url" content="${escapeHtmlAttr(canonicalUrl)}" />`)
+      .replace(/<meta name="twitter:title" content="[^"]*"\s*\/?>/i, `<meta name="twitter:title" content="${escapeHtmlAttr(meta.ogTitle)}" />`)
+      .replace(
+        /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
+        `<meta name="twitter:description" content="${escapeHtmlAttr(meta.description)}" />`,
+      )
+      .replace(/<meta name="twitter:image" content="[^"]*"\s*\/?>/i, `<meta name="twitter:image" content="${escapeHtmlAttr(ogCardUrl)}" />`);
+  };
+
+  // Dynamic SEO Sitemap & Robots matching live custom/preview origin (e.g. etheris.ai.studio)
+  app.get('/sitemap.xml', (req: Request, res: Response) => {
+    const origin = getPreviewOrigin(req);
+    const today = new Date().toISOString().slice(0, 10);
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>${origin}/</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>1.0</priority>
+    <image:image>
+      <image:loc>${origin}/og-card.jpg</image:loc>
+      <image:title>Aetheris AI – Smart Research, Reasoning, Coding &amp; Live Plugins</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>${origin}/plugins</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>${origin}/plans</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+</urlset>`;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.status(200).send(xml);
+  });
+
+  app.get('/robots.txt', (req: Request, res: Response) => {
+    const origin = getPreviewOrigin(req);
+    const txt = `User-agent: *
+Allow: /
+Allow: /plugins
+Allow: /plans
+Disallow: /api/
+Disallow: /admin
+
+Sitemap: ${origin}/sitemap.xml
+`;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.status(200).send(txt);
+  });
+
+  // Redirect removed /preview route permanently to home
+  app.get('/preview', (_req: Request, res: Response) => {
+    res.redirect(301, '/');
   });
 
   // Frontend serving (Vite middleware in dev, dist/ in prod)
@@ -2472,12 +3917,40 @@ async function bootstrap() {
         }
       });
     }
+    const seoRoutes = ['/', '/plugins', '/plans'];
+    for (const routePath of seoRoutes) {
+      app.get(routePath, async (req: Request, res: Response, next: NextFunction) => {
+        try {
+          const rawHtml = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf-8');
+          const transformed = await vite.transformIndexHtml(req.originalUrl, injectRouteMeta(rawHtml, req, routePath));
+          res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(transformed);
+        } catch (err) {
+          next(err);
+        }
+      });
+    }
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    app.use(express.static(distDir, { index: false }));
+    const seoRoutes = ['/', '/plugins', '/plans'];
+    for (const routePath of seoRoutes) {
+      app.get(routePath, (req: Request, res: Response) => {
+        try {
+          const rawHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
+          res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(injectRouteMeta(rawHtml, req, routePath));
+        } catch {
+          res.sendFile(path.join(distDir, 'index.html'));
+        }
+      });
+    }
+    app.get('*', (req: Request, res: Response) => {
+      try {
+        const rawHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(injectRouteMeta(rawHtml, req, '/'));
+      } catch {
+        res.sendFile(path.join(distDir, 'index.html'));
+      }
     });
   }
 

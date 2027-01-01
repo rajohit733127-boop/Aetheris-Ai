@@ -23,6 +23,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { authFetch } from '../lib/firebase';
 import { AetherisLogo } from './AetherisLogo';
 import { QrScannerModal } from './QrScannerModal';
+import { JuspayDemoModal } from './JuspayDemoModal';
 import {
   buildUpiDeepLink,
   compressImageToDataUrl,
@@ -59,9 +60,9 @@ const DEFAULT_PLANS: PlanCardItem[] = [
     tagline: 'Fast everyday AI chat, coding, search, and image design.',
     features: [
       'Aetheris Flash Lite, 3 Flash, 3.1 Flash Lite & 3.5 Flash',
-      'Reasoning, Coding, Study, Search, Maps & Design modes',
-      'Web Speech voice input & instant in-chat search',
-      'Cloud-synced conversations & folders',
+      'Up to 5,000 daily messages across Free models + keyless image design',
+      'Reasoning, Coding, Study, Search, Maps & Plugins',
+      'Web Speech voice input & cloud-synced conversations',
     ],
     models: [
       { modelId: 'gemini-3.5-flash-lite', displayName: 'Aetheris Flash Lite' },
@@ -77,10 +78,10 @@ const DEFAULT_PLANS: PlanCardItem[] = [
     billingCycle: 'month',
     tagline: 'Unlock Helium & Hydrogen for smarter daily speed and reasoning.',
     features: [
-      'Everything in Free',
+      'Everything in Free + 10,000 daily Plus messages',
       'Aetheris Helium — balanced speed & deep insight',
       'Aetheris Hydrogen — high-depth analytical workflows',
-      'Priority routing & higher daily usage limits',
+      '300 daily Deep Research runs & priority routing',
     ],
     models: [
       { modelId: 'gemini-helium', displayName: 'Aetheris Helium', highlight: 'Plus' },
@@ -95,9 +96,9 @@ const DEFAULT_PLANS: PlanCardItem[] = [
     tagline: 'Full flagship access including Carbon & Neon for maximum intelligence.',
     features: [
       'Everything in Plus (includes Helium & Hydrogen)',
-      'Aetheris Carbon — deep reasoning, math & architecture',
-      'Aetheris Neon — flagship intelligence & complex coding',
-      'Highest daily limits & priority fallback reliability',
+      'Aetheris Carbon & Neon — flagship reasoning & coding',
+      '25,000 daily Pro messages + 200 Deep Research Max runs',
+      'Highest throughput headroom & priority fallback reliability',
     ],
     models: [
       { modelId: 'gemini-4-carbon', displayName: 'Aetheris Carbon', highlight: 'Pro' },
@@ -111,7 +112,7 @@ interface ActiveOrderSession {
   verificationToken: string;
   plan: 'plus' | 'pro';
   amountInr: number;
-  gatewayMode: 'razorpay' | 'upi_manual' | 'sandbox';
+  gatewayMode: 'juspay' | 'razorpay' | 'upi_manual' | 'sandbox';
   isResubmit?: boolean;
 }
 
@@ -126,7 +127,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
   onNotify,
 }) => {
   const [plans, setPlans] = useState<PlanCardItem[]>(DEFAULT_PLANS);
-  const [gatewayMode, setGatewayMode] = useState<'razorpay' | 'upi_manual' | 'sandbox'>(
+  const [gatewayMode, setGatewayMode] = useState<'juspay' | 'razorpay' | 'upi_manual' | 'sandbox'>(
     subscription.gatewayMode || 'upi_manual',
   );
   const [upiConfig, setUpiConfig] = useState<UpiPaymentConfig>({
@@ -150,6 +151,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [juspayDemoPlan, setJuspayDemoPlan] = useState<'plus' | 'pro' | null>(null);
 
   // Proof submission state
   const [utrNumber, setUtrNumber] = useState('');
@@ -189,6 +191,41 @@ export const PricingView: React.FC<PricingViewProps> = ({
   useEffect(() => {
     void loadPlansAndBilling();
   }, [loadPlansAndBilling]);
+
+  // Auto-verify Juspay redirect return (?view=billing&juspay=return&order_id=...)
+  useEffect(() => {
+    if (!isAuthenticated || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const jpState = params.get('juspay');
+    const jpOrderId = params.get('order_id');
+    if (!jpState) return;
+    window.history.replaceState({}, '', window.location.pathname);
+
+    if (jpState === 'invalid_sig') {
+      onNotify('Payment signature verification failed. Please contact support or retry.', 'error');
+      return;
+    }
+    if (jpState === 'return' && jpOrderId) {
+      void (async () => {
+        try {
+          const res = await authFetch('/api/billing/juspay/verify', {
+            method: 'POST',
+            body: JSON.stringify({ orderCode: jpOrderId }),
+          });
+          const data = await res.json();
+          if (res.ok && data.ok && data.subscription) {
+            onSubscriptionUpdated(data.subscription);
+            onNotify(`Payment verified via Juspay! Aetheris ${data.subscription.plan.toUpperCase()} is now active.`, 'success');
+            void loadPlansAndBilling();
+          } else {
+            onNotify(data.error || `Order status: ${data.status || 'Pending'}. Refresh once completed.`, 'info');
+          }
+        } catch {
+          onNotify('Could not confirm Juspay payment status right now. Click Check Status shortly.', 'error');
+        }
+      })();
+    }
+  }, [isAuthenticated, loadPlansAndBilling, onNotify, onSubscriptionUpdated]);
 
   useEffect(() => {
     if (preselectedPlan) {
@@ -252,10 +289,17 @@ export const PricingView: React.FC<PricingViewProps> = ({
     try {
       const res = await authFetch('/api/billing/orders', {
         method: 'POST',
-        body: JSON.stringify({ plan, paymentMethod: 'upi' }),
+        body: JSON.stringify({ plan, paymentMethod: gatewayMode === 'juspay' ? 'juspay' : 'upi' }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Could not initialize UPI checkout.');
+      if (!res.ok) throw new Error(json.error || 'Could not initialize checkout.');
+
+      // Live Juspay HyperCheckout redirect (validated strictly as HTTPS)
+      if (json.gatewayMode === 'juspay' && typeof json.juspayPaymentUrl === 'string' && /^https:\/\//i.test(json.juspayPaymentUrl)) {
+        window.location.assign(json.juspayPaymentUrl);
+        return;
+      }
+
       setOrderSession({
         orderCode: json.order.orderCode,
         verificationToken: json.verificationToken,
@@ -475,15 +519,28 @@ export const PricingView: React.FC<PricingViewProps> = ({
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-1.5 text-[10.5px] text-slate-200/85">
-                <ShieldCheck className="h-3 w-3 text-emerald-400" />
-                <span>
-                  {gatewayMode === 'razorpay'
-                    ? 'Razorpay Live Checkout'
-                    : upiConfig.configured
-                    ? `Pay to ${upiConfig.payeeName || 'Aetheris AI'} via UPI`
-                    : 'Owner UPI ID ready to configure in Admin'}
+              <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-slate-200/85">
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldCheck className="h-3 w-3 text-emerald-400" />
+                  <span>
+                    {gatewayMode === 'juspay'
+                      ? 'Secured by Juspay HyperCheckout'
+                      : gatewayMode === 'razorpay'
+                      ? 'Razorpay Live Checkout'
+                      : upiConfig.configured
+                      ? `Pay to ${upiConfig.payeeName || 'Aetheris AI'} · Juspay-ready`
+                      : 'Juspay-ready · Owner UPI ready in Admin'}
+                  </span>
                 </span>
+                {gatewayMode !== 'juspay' && (
+                  <button
+                    type="button"
+                    onClick={() => setJuspayDemoPlan('pro')}
+                    className="inline-flex items-center gap-1 rounded-full border border-sky-300/35 bg-sky-400/15 px-2.5 py-0.5 text-[10.5px] font-semibold text-sky-100 backdrop-blur-md transition-colors hover:bg-sky-400/25"
+                  >
+                    Preview Juspay Demo
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -635,28 +692,45 @@ export const PricingView: React.FC<PricingViewProps> = ({
                       </button>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => void beginCheckout(plan.id as 'plus' | 'pro')}
-                      disabled={creatingOrder && checkoutPlan === plan.id}
-                      className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl text-xs font-semibold text-white transition-transform active:scale-[0.985] disabled:opacity-60 ${
-                        isPro
-                          ? 'bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] shadow-[0_10px_24px_rgba(79,70,229,0.3)] hover:brightness-110'
-                          : 'bg-gradient-to-r from-[#0284C7] to-[#2563EB] shadow-[0_8px_20px_rgba(2,132,199,0.25)] hover:brightness-110'
-                      }`}
-                    >
-                      {creatingOrder && checkoutPlan === plan.id ? (
-                        <>
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          Starting UPI...
-                        </>
-                      ) : (
-                        <>
-                          {isUpgrade ? `Pay ₹${plan.priceInr} via UPI` : `Switch to ${plan.name} (₹${plan.priceInr})`}
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </>
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => void beginCheckout(plan.id as 'plus' | 'pro')}
+                        disabled={creatingOrder && checkoutPlan === plan.id}
+                        className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl text-xs font-semibold text-white transition-transform active:scale-[0.985] disabled:opacity-60 ${
+                          isPro
+                            ? 'bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] shadow-[0_10px_24px_rgba(79,70,229,0.3)] hover:brightness-110'
+                            : 'bg-gradient-to-r from-[#0284C7] to-[#2563EB] shadow-[0_8px_20px_rgba(2,132,199,0.25)] hover:brightness-110'
+                        }`}
+                      >
+                        {creatingOrder && checkoutPlan === plan.id ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            {gatewayMode === 'juspay' ? 'Opening Juspay...' : 'Starting UPI...'}
+                          </>
+                        ) : (
+                          <>
+                            {gatewayMode === 'juspay'
+                              ? isUpgrade
+                                ? `Pay ₹${plan.priceInr} with Juspay`
+                                : `Switch to ${plan.name} (₹${plan.priceInr})`
+                              : isUpgrade
+                              ? `Pay ₹${plan.priceInr} via UPI`
+                              : `Switch to ${plan.name} (₹${plan.priceInr})`}
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </>
+                        )}
+                      </button>
+                      {gatewayMode !== 'juspay' && (
+                        <button
+                          type="button"
+                          onClick={() => setJuspayDemoPlan(plan.id as 'plus' | 'pro')}
+                          className="min-h-[34px] w-full rounded-xl border border-[#2563EB]/20 bg-[#F4F8FE] text-[11px] font-semibold text-[#1D4ED8] transition-colors hover:bg-[#EAF1FC] dark:border-sky-400/20 dark:bg-sky-500/10 dark:text-sky-300 dark:hover:bg-sky-500/20"
+                        >
+                          Juspay Demo Preview
+                        </button>
                       )}
-                    </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -1053,6 +1127,12 @@ export const PricingView: React.FC<PricingViewProps> = ({
         subtitle="Scan any UPI QR with your camera or upload an image to auto-fill the UPI ID."
         onClose={() => setScannerOpen(false)}
         onDetected={handleQrDetected}
+      />
+
+      <JuspayDemoModal
+        open={juspayDemoPlan !== null}
+        initialPlan={juspayDemoPlan || 'plus'}
+        onClose={() => setJuspayDemoPlan(null)}
       />
     </div>
   );

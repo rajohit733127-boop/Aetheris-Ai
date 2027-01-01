@@ -23,15 +23,100 @@ export interface ImageEditRecipe {
   rotation: number;
 }
 
+export type ImageStylePresetId =
+  | 'photorealistic'
+  | 'cinematic'
+  | 'anime'
+  | '3d-render'
+  | 'cyberpunk'
+  | 'oil-painting'
+  | 'watercolor'
+  | 'minimal-poster'
+  | 'vector-svg';
+
+export type ImageAspectRatioId = '1:1' | '16:9' | '9:16' | '4:3' | '3:4';
+
+export const IMAGE_STYLE_PRESETS: ReadonlyArray<{
+  id: ImageStylePresetId;
+  label: string;
+  suffix: string;
+}> = [
+  {
+    id: 'photorealistic',
+    label: 'Photorealistic',
+    suffix: 'ultra-realistic photograph, shot on 85mm lens, natural volumetric lighting, razor-sharp focus, rich textures, high dynamic range, editorial photography',
+  },
+  {
+    id: 'cinematic',
+    label: 'Cinematic',
+    suffix: 'cinematic film still, anamorphic lens flare, moody atmospheric lighting, shallow depth of field, rich color grading, 4k movie scene',
+  },
+  {
+    id: 'anime',
+    label: 'Anime',
+    suffix: 'high-craft anime illustration, Makoto Shinkai inspired sky and lighting, expressive details, crisp line art, vibrant atmospheric colors',
+  },
+  {
+    id: '3d-render',
+    label: '3D Render',
+    suffix: 'Octane 3D render, Pixar-grade global illumination, soft studio rim light, physically based materials, ultra-clean composition',
+  },
+  {
+    id: 'cyberpunk',
+    label: 'Cyberpunk',
+    suffix: 'futuristic cyberpunk neon aesthetic, glowing cyan and violet reflections, rain-slicked surfaces, dramatic contrast, sci-fi atmosphere',
+  },
+  {
+    id: 'oil-painting',
+    label: 'Oil Painting',
+    suffix: 'museum-quality oil painting on canvas, expressive brushwork, dramatic chiaroscuro lighting, rich impasto texture, fine art gallery piece',
+  },
+  {
+    id: 'watercolor',
+    label: 'Watercolor',
+    suffix: 'delicate hand-painted watercolor illustration, luminous translucent washes, subtle paper grain, soft natural palette',
+  },
+  {
+    id: 'minimal-poster',
+    label: 'Poster Art',
+    suffix: 'modern graphic poster design, bold balanced composition, sky-blue deep-navy and warm accent harmony, crisp studio aesthetic',
+  },
+  {
+    id: 'vector-svg',
+    label: 'Vector SVG',
+    suffix: 'crisp scalable vector graphic with multi-stop gradients and atmospheric depth',
+  },
+];
+
+export const IMAGE_ASPECT_RATIOS: ReadonlyArray<{
+  id: ImageAspectRatioId;
+  label: string;
+  width: number;
+  height: number;
+}> = [
+  { id: '1:1', label: '1:1', width: 1024, height: 1024 },
+  { id: '16:9', label: '16:9', width: 1280, height: 720 },
+  { id: '9:16', label: '9:16', width: 720, height: 1280 },
+  { id: '4:3', label: '4:3', width: 1024, height: 768 },
+  { id: '3:4', label: '3:4', width: 768, height: 1024 },
+];
+
 export interface ImageDesignPayload {
-  action: 'edit_photo' | 'vector_design';
+  action: 'generate_ai' | 'edit_photo' | 'vector_design';
   summary: string;
   sourceImageDataUrl?: string;
+  imageDataUrl?: string;
+  enhancedPrompt?: string;
+  originalPrompt?: string;
+  style?: ImageStylePresetId;
+  aspectRatio?: ImageAspectRatioId;
+  seed?: number;
   edits?: ImageEditRecipe;
   svg?: string;
   width?: number;
   height?: number;
   model?: string;
+  engineLabel?: string;
 }
 
 export const DEFAULT_IMAGE_EDITS: ImageEditRecipe = {
@@ -132,12 +217,15 @@ export function buildCssFilterString(edits: ImageEditRecipe): string {
 export function detectImageIntent(
   prompt: string,
   hasImage: boolean,
-): 'edit_photo' | 'vector_design' | null {
+): 'generate_ai' | 'edit_photo' | 'vector_design' | null {
   const text = prompt.trim().toLowerCase();
   if (!text) return null;
 
-  const vectorExplicit =
-    /\b(generate|create|draw|design|make|build|illustrate|sketch|render)\s+(?:an?\s+|the\s+|me\s+an?\s+)?(?:[a-z0-9-]+\s+){0,3}(image|picture|photo|logo|icon|banner|poster|graphic|illustration|diagram|infographic|avatar|thumbnail|cover|flyer|card|mockup|wallpaper|svg|vector)\b/i.test(
+  const svgExplicit =
+    /\b(svg|vector\s+(logo|icon|art|graphic|illustration|version)|scalable\s+vector)\b/i.test(text);
+
+  const imageExplicit =
+    /\b(generate|create|draw|design|make|build|illustrate|sketch|render|paint|produce|show\s+me)\s+(?:an?\s+|the\s+|me\s+an?\s+)?(?:[a-z0-9-]+\s+){0,4}(image|picture|photo|photograph|portrait|landscape|scene|artwork|art|logo|icon|banner|poster|graphic|illustration|diagram|infographic|avatar|thumbnail|cover|flyer|card|mockup|wallpaper|svg|vector|sticker|badge)\b/i.test(
       text,
     );
 
@@ -147,18 +235,23 @@ export function detectImageIntent(
     );
 
   if (hasImage) {
-    if (/\b(logo|svg|vector\s+version|flat\s+illustration|redraw\s+as|turn\s+into\s+an?\s+(svg|vector|icon|diagram|poster))\b/i.test(text)) {
+    if (svgExplicit || /\b(redraw\s+as|turn\s+into\s+an?\s+(svg|vector|icon|diagram|flat\s+illustration))\b/i.test(text)) {
       return 'vector_design';
     }
     if (editExplicit || /\b(redesigned\s+version|this\s+(image|picture|photo|graphic|banner|poster|screenshot))\b/i.test(text)) {
       return 'edit_photo';
     }
-    if (vectorExplicit) return 'edit_photo';
+    if (imageExplicit) return 'edit_photo';
     return null;
   }
 
-  if (vectorExplicit || /\b(redesign|design)\s+(an?\s+|my\s+)?(poster|banner|logo|flyer|thumbnail|cover|card|infographic|diagram|ui\s+mockup)\b/i.test(text)) {
-    return 'vector_design';
+  if (svgExplicit) return 'vector_design';
+
+  if (
+    imageExplicit ||
+    /\b(redesign|design)\s+(an?\s+|my\s+)?(poster|banner|logo|flyer|thumbnail|cover|card|infographic|diagram|wallpaper|ui\s+mockup)\b/i.test(text)
+  ) {
+    return 'generate_ai';
   }
 
   return null;

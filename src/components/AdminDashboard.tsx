@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, AlertCircle, Shield, CreditCard, BarChart3 } from 'lucide-react';
+import { RefreshCw, AlertCircle, Shield, CreditCard, BarChart3, Activity } from 'lucide-react';
 import { authFetch } from '../lib/firebase';
 import { AetherisLogo } from './AetherisLogo';
 import { AdminUpiPanel } from './AdminUpiPanel';
+import { AdminTrafficPanel } from './AdminTrafficPanel';
 import type { ModelConfigItem } from '../types/app';
 import { formatRelativeDate } from '../utils/chatUtils';
 
@@ -68,7 +69,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [loading, setLoading] = useState(true);
   const [clearingErrors, setClearingErrors] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<'overview' | 'payments'>('overview');
+  const [tab, setTab] = useState<'overview' | 'payments' | 'traffic'>('overview');
 
   const load = async () => {
     setLoading(true);
@@ -228,6 +229,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => setTab('traffic')}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-colors ${
+              tab === 'traffic'
+                ? 'bg-[#2563EB] text-white'
+                : 'text-[#4A5D80] hover:bg-[#EAF1FC] dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Activity className="h-3.5 w-3.5" />
+            Server Traffic
+          </button>
         </div>
 
         {tab === 'payments' ? (
@@ -235,6 +248,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             onNotify={onNotify}
             onOrdersChanged={() => void load()}
           />
+        ) : tab === 'traffic' ? (
+          <AdminTrafficPanel onNotify={onNotify} />
         ) : (
         <>
         {/* KPI Strip */}

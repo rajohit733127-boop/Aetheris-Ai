@@ -9,7 +9,7 @@ export interface SubscriptionInfo {
   currentPeriodStart?: string | null;
   currentPeriodEnd?: string | null;
   paymentMethod?: string | null;
-  gatewayMode?: 'razorpay' | 'upi_manual' | 'sandbox';
+  gatewayMode?: 'juspay' | 'razorpay' | 'upi_manual' | 'sandbox';
 }
 
 export interface UpiPaymentConfig {
@@ -91,6 +91,7 @@ export interface ChatMessage {
   mediaUrl?: string | null;
   mediaType?: 'image' | 'audio' | null;
   imageDesign?: ImageDesignPayload | null;
+  pluginsUsed?: Array<{ id: string; name: string; sourceUrl?: string; summary?: string }> | null;
   promptTokens?: number;
   completionTokens?: number;
   createdAt?: string;
@@ -202,6 +203,7 @@ export const RESEARCH_AGENT_IDS = [
 export type AppView =
   | 'chat'
   | 'billing'
+  | 'plugins'
   | 'settings'
   | 'admin';
 

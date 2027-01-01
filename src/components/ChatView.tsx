@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowUp,
   Square,
@@ -32,6 +32,11 @@ import {
   MicOff,
   Sparkles,
   Search,
+  Plug,
+  Volume2,
+  VolumeX,
+  CheckCircle2,
+  ArrowRight,
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -51,52 +56,19 @@ import {
   sanitizeFilename,
   validateUploadFile,
 } from '../utils/chatUtils';
+import {
+  DICTATION_LANGUAGES,
+  useVerbatimDictation,
+  type DictationLangOption,
+} from '../hooks/useVerbatimDictation';
 
-interface SpeechRecognitionResultAlternativeLike {
-  transcript: string;
-}
-
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  length: number;
-  [index: number]: SpeechRecognitionResultAlternativeLike;
-}
-
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: {
-    length: number;
-    [index: number]: SpeechRecognitionResultLike;
-  };
-}
-
-interface SpeechRecognitionErrorEventLike {
-  error: string;
-}
-
-interface SpeechRecognitionLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onstart: (() => void) | null;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-}
-
-type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
-
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
-  if (typeof window === 'undefined') return null;
-  const w = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
-  };
-  return w.SpeechRecognition || w.webkitSpeechRecognition || null;
-}
+import {
+  BUILT_IN_PLUGINS,
+  type BuiltInPluginId,
+  type PluginState,
+} from '../types/plugins';
+import { PluginLogo } from './PluginLogo';
+import { ALL_MARKETPLACE_PLUGINS } from '../data/marketplaceCatalog';
 
 interface ChatViewProps {
   messages: ChatMessage[];
@@ -110,13 +82,26 @@ interface ChatViewProps {
   streamingThinking: string;
   onSelectModel: (modelId: string) => void;
   onSelectMode: (mode: ChatMode) => void;
-  onSendMessage: (text: string, attachments: AttachmentItem[], editIndex?: number) => void;
+  onSendMessage: (
+    text: string,
+    attachments: AttachmentItem[],
+    editIndex?: number,
+    imageOpts?: { style?: string; aspectRatio?: string },
+  ) => void;
   onStopStreaming: () => void;
   onRegenerate: () => void;
+  onRegenerateImage?: (
+    messageId: string | number,
+    opts: { prompt: string; style: string; aspectRatio: string; seed: number },
+  ) => Promise<void> | void;
   onToggleSave: () => void;
   onExportDoc: (title: string, content: string) => void;
   onExportSlides: (title: string, messages: ChatMessage[]) => void;
   onNotify: (message: string, type?: 'info' | 'success' | 'error') => void;
+  activePluginsCount?: number;
+  pluginState?: PluginState;
+  onUpdatePlugins?: (next: PluginState) => void;
+  onOpenPlugins?: () => void;
 }
 
 const MODE_OPTIONS: Array<{ id: ChatMode; label: string; icon: React.ReactNode }> = [
@@ -128,6 +113,29 @@ const MODE_OPTIONS: Array<{ id: ChatMode; label: string; icon: React.ReactNode }
   { id: 'maps', label: 'Maps', icon: <MapPin className="h-3.5 w-3.5" /> },
   { id: 'image', label: 'Design', icon: <Wand2 className="h-3.5 w-3.5" /> },
 ];
+
+const STUDIO_MENTION_APPS = [
+  { id: 'lovable', tag: 'lovable', name: 'Lovable Builder', tagline: 'React + Tailwind full-stack app prompt', website: 'https://lovable.dev/' },
+  { id: 'bolt', tag: 'bolt', name: 'Bolt.new Studio', tagline: 'Browser WebContainers full-stack sandbox', website: 'https://bolt.new/' },
+  { id: 'v0', tag: 'v0', name: 'v0 by Vercel', tagline: 'Interactive React + Tailwind UI specs', website: 'https://v0.dev/' },
+  { id: 'replit', tag: 'replit', name: 'Replit Agent', tagline: 'Runnable multi-file cloud workspace', website: 'https://replit.com/' },
+  { id: 'canva', tag: 'canva', name: 'Canva Design Studio', tagline: 'Poster, banner & social visual layout brief', website: 'https://www.canva.com/' },
+  { id: 'vercel', tag: 'vercel', name: 'Vercel Deploy', tagline: 'Next/Vite deployment & edge checklist', website: 'https://vercel.com/' },
+  { id: 'figma', tag: 'figma', name: 'Figma Design', tagline: 'Component tokens, frames & UI layout', website: 'https://www.figma.com/' },
+] as const;
+
+const COMPOSER_IMAGE_STYLES = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'photorealistic', label: 'Photo' },
+  { id: 'cinematic', label: 'Cinematic' },
+  { id: 'anime', label: 'Anime' },
+  { id: '3d-render', label: '3D Render' },
+  { id: 'cyberpunk', label: 'Cyberpunk' },
+  { id: 'minimal-poster', label: 'Poster' },
+  { id: 'vector-svg', label: 'Vector SVG' },
+] as const;
+
+const COMPOSER_ASPECT_RATIOS = ['1:1', '16:9', '9:16', '4:3', '3:4'] as const;
 
 const SUGGESTIONS: Array<{
   title: string;
@@ -168,6 +176,20 @@ const QUICK_ACTION_CHIPS: Array<{
   icon: React.ReactNode;
 }> = [
   {
+    label: 'Colorful HTML app',
+    prompt:
+      'Build a complete, colorful, interactive single-file HTML5 Pomodoro Timer & Color Studio dashboard with vibrant gradients, glassmorphism cards, smooth CSS animations, working start/pause/reset timer, customizable accent themes, and session counter.',
+    mode: 'coding',
+    icon: <Code2 className="h-3.5 w-3.5 text-[#F97316] dark:text-orange-300" />,
+  },
+  {
+    label: 'Playable HTML quiz',
+    prompt:
+      'Build a complete, colorful, interactive single-file HTML5 5-question science quiz game with instant feedback, score tracker, animated progress bar, restart button, and CSS confetti celebration on completion.',
+    mode: 'coding',
+    icon: <Sparkles className="h-3.5 w-3.5 text-[#EC4899] dark:text-pink-300" />,
+  },
+  {
     label: 'Explain Quantum Computing',
     prompt: 'Explain quantum computing simply with qubits, superposition, and a real-world analogy.',
     mode: 'reasoning',
@@ -198,18 +220,32 @@ const QUICK_ACTION_CHIPS: Array<{
     icon: <MapPin className="h-3.5 w-3.5 text-[#0EA5E9] dark:text-sky-300" />,
   },
   {
+    label: 'Generate AI photo',
+    prompt: 'Generate a photorealistic image of a glowing futuristic crystal library overlooking snow-capped Himalayan mountains at golden sunset',
+    mode: 'image',
+    icon: <Sparkles className="h-3.5 w-3.5 text-[#0284C7] dark:text-cyan-300" />,
+  },
+  {
     label: 'Design a space logo',
     prompt: 'Design a clean minimalist glowing SVG logo for a futuristic space club.',
     mode: 'image',
     icon: <Wand2 className="h-3.5 w-3.5 text-[#4F46E5] dark:text-indigo-300" />,
   },
-  {
-    label: 'Quiz me on science',
-    prompt: 'Give me a fun 5-question multiple-choice science quiz and wait for my answers.',
-    mode: 'chat',
-    icon: <Sparkles className="h-3.5 w-3.5 text-[#2563EB] dark:text-blue-300" />,
-  },
 ];
+
+const SPEECH_RATES: ReadonlyArray<0.9 | 1 | 1.25> = [1, 1.25, 0.9];
+
+function stripMarkdownForSpeech(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, ' code snippet. ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/[*_~>|]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
 
 export const ChatView: React.FC<ChatViewProps> = ({
   messages,
@@ -226,10 +262,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onSendMessage,
   onStopStreaming,
   onRegenerate,
+  onRegenerateImage,
   onToggleSave,
   onExportDoc,
   onExportSlides,
   onNotify,
+  activePluginsCount = 0,
+  pluginState,
+  onUpdatePlugins,
+  onOpenPlugins,
 }) => {
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
@@ -240,17 +281,216 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [exportOpen, setExportOpen] = useState(false);
   const [gameOpen, setGameOpen] = useState(true);
   const [gameDismissed, setGameDismissed] = useState(false);
-  const [isListening, setIsListening] = useState(false);
-  const [speechSupported] = useState<boolean>(() => Boolean(getSpeechRecognitionCtor()));
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [chatSearchQuery, setChatSearchQuery] = useState('');
+  const [pluginsPopoverOpen, setPluginsPopoverOpen] = useState(false);
+  const [pluginMenuSearch, setPluginMenuSearch] = useState('');
+  const [mentionDismissed, setMentionDismissed] = useState(false);
+  const [mentionHighlightIdx, setMentionHighlightIdx] = useState(0);
+  const [composerImageStyle, setComposerImageStyle] = useState('auto');
+  const [composerAspectRatio, setComposerAspectRatio] = useState('1:1');
+  const [speakingId, setSpeakingId] = useState<string | number | null>(null);
+  const [speechRate, setSpeechRate] = useState<0.9 | 1 | 1.25>(1);
 
+  const pluginsPopoverRef = useRef<HTMLDivElement>(null);
   const chatSearchInputRef = useRef<HTMLInputElement>(null);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const voiceBaseTextRef = useRef('');
-  const voiceFinalRef = useRef('');
   const inputRef = useRef(input);
   inputRef.current = input;
+
+  const speechSynthSupported =
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    typeof window.SpeechSynthesisUtterance !== 'undefined';
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pluginsPopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (pluginsPopoverRef.current && !pluginsPopoverRef.current.contains(e.target as Node)) {
+        setPluginsPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPluginsPopoverOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [pluginsPopoverOpen]);
+
+  const stopSpeaking = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    setSpeakingId(null);
+  };
+
+  const speakMessage = (msg: ChatMessage, rateOverride?: 0.9 | 1 | 1.25) => {
+    if (!speechSynthSupported) {
+      onNotify('Read aloud is not supported in this browser.', 'info');
+      return;
+    }
+    const cleanText = stripMarkdownForSpeech(msg.content || '');
+    if (!cleanText) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(cleanText);
+      utterance.rate = rateOverride ?? speechRate;
+      utterance.pitch = 1;
+      utterance.onend = () => setSpeakingId(null);
+      utterance.onerror = () => setSpeakingId(null);
+      setSpeakingId(msg.id);
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      setSpeakingId(null);
+      onNotify('Could not start read aloud.', 'error');
+    }
+  };
+
+  const toggleSpeakMessage = (msg: ChatMessage) => {
+    if (speakingId === msg.id) {
+      stopSpeaking();
+      return;
+    }
+    speakMessage(msg);
+  };
+
+  const cycleSpeechRate = (msg: ChatMessage) => {
+    const nextIdx = (SPEECH_RATES.indexOf(speechRate) + 1) % SPEECH_RATES.length;
+    const nextRate = SPEECH_RATES[nextIdx];
+    setSpeechRate(nextRate);
+    if (speakingId === msg.id) {
+      speakMessage(msg, nextRate);
+    }
+  };
+
+  const toggleBuiltInPlugin = (id: BuiltInPluginId) => {
+    if (!pluginState || !onUpdatePlugins) return;
+    const exists = pluginState.enabledBuiltIns.includes(id);
+    const nextBuiltIns = exists
+      ? pluginState.enabledBuiltIns.filter((x) => x !== id)
+      : [...pluginState.enabledBuiltIns, id];
+    onUpdatePlugins({ ...pluginState, enabledBuiltIns: nextBuiltIns });
+  };
+
+  const toggleCustomPlugin = (id: string) => {
+    if (!pluginState || !onUpdatePlugins) return;
+    const nextCustom = pluginState.customPlugins.map((c) =>
+      c.id === id ? { ...c, enabled: !c.enabled } : c,
+    );
+    onUpdatePlugins({ ...pluginState, customPlugins: nextCustom });
+  };
+
+  const mentionOptions = useMemo(() => {
+    const builtInItems = BUILT_IN_PLUGINS.map((p) => ({
+      id: p.id,
+      tag: p.id,
+      name: p.name,
+      tagline: p.tagline,
+      website: ALL_MARKETPLACE_PLUGINS.find((m) => m.builtInId === p.id)?.website,
+      kind: 'builtin' as const,
+      enabled: Boolean(pluginState?.enabledBuiltIns.includes(p.id)),
+    }));
+    const studioItems = STUDIO_MENTION_APPS.map((s) => ({
+      id: s.id,
+      tag: s.tag,
+      name: s.name,
+      tagline: s.tagline,
+      website: s.website,
+      kind: 'studio' as const,
+      enabled: true,
+    }));
+    const customItems = (pluginState?.customPlugins || []).map((c) => {
+      const slug = (c.triggerKeyword || c.name)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'custom';
+      return {
+        id: c.id,
+        tag: slug,
+        name: c.name,
+        tagline: c.endpointUrl,
+        website: c.endpointUrl,
+        kind: 'custom' as const,
+        enabled: c.enabled,
+      };
+    });
+    return [...studioItems, ...builtInItems, ...customItems];
+  }, [pluginState]);
+
+  const mentionMatch = useMemo(() => {
+    const m = input.match(/(?:^|\s)@([a-z0-9._-]*)$/i);
+    if (!m) return null;
+    return (m[1] || '').toLowerCase();
+  }, [input]);
+
+  const filteredMentionOptions = useMemo(() => {
+    if (mentionMatch === null || mentionDismissed) return [];
+    const q = mentionMatch.trim();
+    const list = q
+      ? mentionOptions.filter(
+          (item) =>
+            item.tag.toLowerCase().includes(q) ||
+            item.name.toLowerCase().includes(q) ||
+            item.tagline.toLowerCase().includes(q),
+        )
+      : mentionOptions;
+    return list.slice(0, 8);
+  }, [mentionMatch, mentionDismissed, mentionOptions]);
+
+  useEffect(() => {
+    setMentionHighlightIdx(0);
+  }, [mentionMatch]);
+
+  const applyMentionSelection = (option: (typeof mentionOptions)[number]) => {
+    if (option.kind === 'builtin' && !option.enabled && pluginState && onUpdatePlugins) {
+      toggleBuiltInPlugin(option.id as BuiltInPluginId);
+    }
+    if (mentionMatch !== null) {
+      const replaced = input.replace(/@([a-z0-9._-]*)$/i, `@${option.tag} `);
+      setInput(replaced);
+    } else {
+      const spacer = input && !input.endsWith(' ') ? ' ' : '';
+      setInput(`${input}${spacer}@${option.tag} `);
+    }
+    setMentionDismissed(true);
+    setPluginsPopoverOpen(false);
+    window.setTimeout(() => textareaRef.current?.focus(), 10);
+  };
+
+  const {
+    speechSupported,
+    isListening,
+    isRefining,
+    durationSec,
+    audioLevel,
+    dictationLang,
+    updateLanguage,
+    toggleListening: toggleVoiceInput,
+    stopListening,
+  } = useVerbatimDictation({
+    getCurrentInput: () => inputRef.current,
+    onTextChange: setInput,
+    onNotify,
+  });
 
   useEffect(() => {
     setChatSearchQuery('');
@@ -332,114 +572,55 @@ export const ChatView: React.FC<ChatViewProps> = ({
     textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 180)}px`;
   }, [input]);
 
-  const stopListening = () => {
-    const rec = recognitionRef.current;
-    if (rec) {
-      recognitionRef.current = null;
-      try {
-        rec.stop();
-      } catch {
-        // Already stopped
-      }
-    }
-    setIsListening(false);
+  const formatDictationTime = (totalSec: number) => {
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
-
-  const toggleVoiceInput = () => {
-    if (isListening) {
-      stopListening();
-      return;
-    }
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      onNotify('Voice input is not supported in this browser. Try Chrome, Edge, or Safari.', 'error');
-      return;
-    }
-    try {
-      const recognition = new Ctor();
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang = navigator.language || 'en-US';
-      voiceBaseTextRef.current = inputRef.current.trim();
-      voiceFinalRef.current = '';
-
-      recognition.onstart = () => {
-        setIsListening(true);
-      };
-
-      recognition.onresult = (event) => {
-        let interim = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const res = event.results[i];
-          const text = res?.[0]?.transcript || '';
-          if (res.isFinal) {
-            voiceFinalRef.current += (voiceFinalRef.current ? ' ' : '') + text.trim();
-          } else {
-            interim += text;
-          }
-        }
-        const combined = [voiceBaseTextRef.current, voiceFinalRef.current, interim.trim()]
-          .filter(Boolean)
-          .join(' ');
-        setInput(combined);
-      };
-
-      recognition.onerror = (event) => {
-        const code = event.error;
-        if (code === 'not-allowed' || code === 'service-not-allowed') {
-          onNotify('Microphone access was blocked. Please allow microphone permission in your browser.', 'error');
-        } else if (code === 'no-speech') {
-          onNotify('No speech detected. Try speaking again.', 'info');
-        } else if (code === 'audio-capture') {
-          onNotify('No microphone found. Check your audio input device.', 'error');
-        } else if (code !== 'aborted') {
-          onNotify('Voice input stopped unexpectedly. Please try again.', 'error');
-        }
-        setIsListening(false);
-        recognitionRef.current = null;
-      };
-
-      recognition.onend = () => {
-        setIsListening(false);
-        recognitionRef.current = null;
-      };
-
-      recognitionRef.current = recognition;
-      recognition.start();
-    } catch {
-      setIsListening(false);
-      recognitionRef.current = null;
-      onNotify('Unable to start voice input. Please try again.', 'error');
-    }
-  };
-
-  useEffect(() => {
-    return () => {
-      const rec = recognitionRef.current;
-      if (rec) {
-        recognitionRef.current = null;
-        try {
-          rec.abort();
-        } catch {
-          // ignore cleanup error
-        }
-      }
-    };
-  }, []);
 
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
     if (isStreaming) return;
-    if (isListening) stopListening();
+    if (isListening) stopListening(false);
     const trimmed = input.trim();
     if (!trimmed && attachments.length === 0) return;
-    onSendMessage(trimmed, attachments);
+    onSendMessage(
+      trimmed,
+      attachments,
+      undefined,
+      selectedMode === 'image'
+        ? { style: composerImageStyle, aspectRatio: composerAspectRatio }
+        : undefined,
+    );
     setInput('');
     setAttachments([]);
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (filteredMentionOptions.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setMentionHighlightIdx((i) => (i + 1) % filteredMentionOptions.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setMentionHighlightIdx((i) => (i - 1 + filteredMentionOptions.length) % filteredMentionOptions.length);
+        return;
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        e.preventDefault();
+        const chosen = filteredMentionOptions[mentionHighlightIdx] || filteredMentionOptions[0];
+        if (chosen) applyMentionSelection(chosen);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMentionDismissed(true);
+        return;
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
@@ -600,11 +781,281 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </button>
       </div>
 
-      {/* Sleek frosted bottom composer */}
-      <form
-        onSubmit={handleSubmit}
-        className="aetheris-composer rounded-[18px] transition-all focus-within:border-[#3B82F6]/60 focus-within:shadow-[0_18px_48px_rgba(37,99,235,0.2)] sm:rounded-[24px]"
-      >
+      {/* Sleek frosted bottom composer + ChatGPT-style @mention autocomplete + Apps & Plugins popover */}
+      <div ref={pluginsPopoverRef} className="relative">
+        <AnimatePresence>
+          {filteredMentionOptions.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: 6, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 4, scale: 0.985 }}
+              transition={{ duration: 0.14 }}
+              role="listbox"
+              aria-label="Mention a connected plugin or studio app"
+              className="absolute bottom-[calc(100%+10px)] left-0 z-40 w-full max-w-[420px] overflow-hidden rounded-2xl border border-[#2563EB]/25 bg-white/96 p-1.5 shadow-[0_20px_56px_rgba(11,27,59,0.22)] backdrop-blur-xl dark:border-sky-400/25 dark:bg-[#0B1224]/96"
+            >
+              <div className="flex items-center justify-between px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#647899] dark:text-slate-400">
+                <span>@ Mention App or Plugin</span>
+                <span>Tab / Enter to select</span>
+              </div>
+              <div className="max-h-[240px] space-y-0.5 overflow-y-auto">
+                {filteredMentionOptions.map((item, idx) => {
+                  const highlighted = idx === mentionHighlightIdx;
+                  return (
+                    <button
+                      key={`${item.kind}-${item.id}`}
+                      type="button"
+                      onClick={() => applyMentionSelection(item)}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                        highlighted
+                          ? 'bg-[#EAF1FC] text-[#0B1B3B] dark:bg-sky-500/20 dark:text-white'
+                          : 'hover:bg-[#F3F7FD] dark:hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <PluginLogo name={item.name} website={item.website} size="xs" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded bg-[#2563EB]/12 px-1.5 py-0.2 font-mono text-[11px] font-bold text-[#1D4ED8] dark:bg-sky-400/20 dark:text-sky-300">
+                            @{item.tag}
+                          </span>
+                          <span className="truncate text-xs font-semibold text-[#0B1B3B] dark:text-white">
+                            {item.name}
+                          </span>
+                        </div>
+                        <div className="truncate text-[10.5px] text-[#647899] dark:text-slate-400">
+                          {item.tagline}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-bold uppercase ${
+                          item.kind === 'studio'
+                            ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                            : item.enabled
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        {item.kind === 'studio' ? 'Studio' : item.enabled ? 'Active' : 'Enable'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {pluginsPopoverOpen && pluginState && onUpdatePlugins && (
+            <motion.div
+              initial={{ opacity: 0, y: 8, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6, scale: 0.98 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              role="dialog"
+              aria-label="Connected Apps and Plugins"
+              className="absolute bottom-[calc(100%+10px)] left-0 z-40 w-full max-w-[430px] overflow-hidden rounded-2xl border border-[#0B1B3B]/12 bg-white/96 shadow-[0_24px_64px_rgba(11,27,59,0.22)] backdrop-blur-xl dark:border-white/15 dark:bg-[#0B1224]/96 dark:shadow-[0_24px_64px_rgba(0,0,0,0.55)]"
+            >
+              <div className="flex items-center justify-between border-b border-[#0B1B3B]/8 px-3.5 py-2.5 dark:border-white/10">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                    <Plug className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate font-display text-xs font-bold text-[#0B1B3B] dark:text-white">
+                      Apps &amp; Plugins · Type @ anytime
+                    </div>
+                    <div className="text-[10.5px] text-[#4A5D80] dark:text-slate-400">
+                      {activePluginsCount} active · click @prefix to insert into prompt
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPluginsPopoverOpen(false)}
+                  aria-label="Close plugins menu"
+                  className="rounded-lg p-1 text-[#647899] hover:bg-[#EAF1FC] hover:text-[#0B1B3B] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {/* Search filter inside Plugins popover */}
+              <div className="border-b border-[#0B1B3B]/6 px-3 py-2 dark:border-white/[0.06]">
+                <input
+                  type="text"
+                  value={pluginMenuSearch}
+                  onChange={(e) => setPluginMenuSearch(e.target.value)}
+                  placeholder="Filter plugins, @github, @canva, @lovable, @vercel..."
+                  className="h-8 w-full rounded-xl border border-[#0B1B3B]/10 bg-[#F4F8FE] px-3 text-xs text-[#0B1B3B] placeholder-[#6F84A6] focus:border-[#2563EB] focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:text-white dark:placeholder-slate-400"
+                />
+              </div>
+
+              {/* Quick Studio Connectors Strip */}
+              {!pluginMenuSearch.trim() && (
+                <div className="border-b border-[#0B1B3B]/6 bg-[#F8FAFE]/70 px-3 py-2 dark:border-white/[0.06] dark:bg-white/[0.02]">
+                  <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#647899] dark:text-slate-400">
+                    Studio Connectors
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {STUDIO_MENTION_APPS.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          const spacer = input && !input.endsWith(' ') ? ' ' : '';
+                          setInput(`${input}${spacer}@${s.tag} `);
+                          setPluginsPopoverOpen(false);
+                          window.setTimeout(() => textareaRef.current?.focus(), 10);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#0B1B3B]/10 bg-white px-2 py-1 text-[10.5px] font-semibold text-[#0B1B3B] transition-colors hover:border-[#2563EB]/40 hover:bg-[#EAF1FC] dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:bg-white/12"
+                      >
+                        <PluginLogo name={s.name} website={s.website} size="xs" />
+                        <span>@{s.tag}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="max-h-[240px] divide-y divide-[#0B1B3B]/6 overflow-y-auto px-2 py-1 dark:divide-white/[0.06]">
+                {BUILT_IN_PLUGINS.filter((p) => {
+                  const q = pluginMenuSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    p.name.toLowerCase().includes(q) ||
+                    p.id.toLowerCase().includes(q) ||
+                    p.tagline.toLowerCase().includes(q)
+                  );
+                }).map((plugin) => {
+                  const enabled = pluginState.enabledBuiltIns.includes(plugin.id);
+                  const quickPrompt = plugin.actionPrompts?.[0] || plugin.examplePrompt;
+                  return (
+                    <div
+                      key={plugin.id}
+                      className="flex items-center gap-2 rounded-xl px-2 py-2 transition-colors hover:bg-[#F3F7FD] dark:hover:bg-white/[0.05]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleBuiltInPlugin(plugin.id)}
+                        role="switch"
+                        aria-checked={enabled}
+                        aria-label={`Toggle ${plugin.name}`}
+                        className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                          enabled ? 'bg-emerald-500' : 'bg-[#CBD5E1] dark:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
+                            enabled ? 'translate-x-4' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                      <PluginLogo
+                        name={plugin.name}
+                        website={ALL_MARKETPLACE_PLUGINS.find((m) => m.builtInId === plugin.id)?.website}
+                        size="xs"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold text-[#0B1B3B] dark:text-white">
+                            {plugin.name}
+                          </span>
+                          {enabled && (
+                            <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-500" />
+                          )}
+                        </div>
+                        <div className="truncate text-[10.5px] text-[#647899] dark:text-slate-400">
+                          {plugin.tagline}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!enabled) toggleBuiltInPlugin(plugin.id);
+                          const spacer = input && !input.endsWith(' ') ? ' ' : '';
+                          setInput(`${input}${spacer}@${plugin.id} `);
+                          setPluginsPopoverOpen(false);
+                          window.setTimeout(() => textareaRef.current?.focus(), 10);
+                        }}
+                        title={`Insert @${plugin.id} prefix`}
+                        className="shrink-0 rounded-lg border border-[#2563EB]/20 bg-[#EAF1FC] px-1.5 py-1 font-mono text-[10px] font-bold text-[#1D4ED8] hover:bg-[#DCE8FB] dark:border-sky-400/25 dark:bg-sky-500/15 dark:text-sky-300"
+                      >
+                        @{plugin.id}
+                      </button>
+                      {quickPrompt && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!enabled) toggleBuiltInPlugin(plugin.id);
+                            setPluginsPopoverOpen(false);
+                            onSendMessage(quickPrompt, []);
+                          }}
+                          className="shrink-0 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2 py-1 text-[10.5px] font-semibold text-emerald-800 transition-colors hover:bg-emerald-500/20 dark:border-emerald-400/30 dark:text-emerald-200"
+                        >
+                          Try
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+                {pluginState.customPlugins.map((cp) => (
+                  <div
+                    key={cp.id}
+                    className="flex items-center gap-2 rounded-xl px-2 py-2 transition-colors hover:bg-[#F3F7FD] dark:hover:bg-white/[0.05]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleCustomPlugin(cp.id)}
+                      role="switch"
+                      aria-checked={cp.enabled}
+                      aria-label={`Toggle ${cp.name}`}
+                      className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                        cp.enabled ? 'bg-emerald-500' : 'bg-[#CBD5E1] dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
+                          cp.enabled ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                    <PluginLogo name={cp.name} website={cp.endpointUrl} size="xs" />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-xs font-semibold text-[#0B1B3B] dark:text-white">
+                        {cp.name}
+                      </div>
+                      <div className="truncate text-[10.5px] text-[#647899] dark:text-slate-400">
+                        Custom webhook · {cp.triggerKeyword || 'Always active'}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {onOpenPlugins && (
+                <div className="border-t border-[#0B1B3B]/8 bg-[#F8FAFE] px-3 py-2 dark:border-white/10 dark:bg-white/[0.03]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPluginsPopoverOpen(false);
+                      onOpenPlugins();
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs font-semibold text-[#1D4ED8] transition-colors hover:bg-[#EAF1FC] dark:text-sky-300 dark:hover:bg-white/10"
+                  >
+                    <span>Open full App Store &amp; custom connectors</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <form
+          onSubmit={handleSubmit}
+          className="aetheris-composer rounded-[18px] transition-all focus-within:border-[#3B82F6]/60 focus-within:shadow-[0_18px_48px_rgba(37,99,235,0.2)] sm:rounded-[24px]"
+        >
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-2 px-4 pt-3">
             {attachments.map((att) => (
@@ -628,10 +1079,107 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </div>
         )}
 
-        {isListening && (
-          <div className="flex items-center gap-2 px-4 pt-2.5 text-xs font-medium text-rose-600 dark:text-rose-300">
-            <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" aria-hidden="true" />
-            <span>Listening… speak now (click mic to stop)</span>
+        {(isListening || isRefining) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#0B1B3B]/8 bg-rose-50/75 px-3 py-2 text-xs dark:border-white/10 dark:bg-rose-950/30 sm:px-4">
+            {isListening ? (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500 animate-pulse" aria-hidden="true" />
+                  <div className="flex h-4 items-center gap-0.5" aria-hidden="true">
+                    {[0.45, 0.9, 1.0, 0.72, 0.5].map((mult, idx) => (
+                      <span
+                        key={idx}
+                        className="w-0.5 rounded-full bg-rose-500 transition-all duration-75 dark:bg-rose-400"
+                        style={{
+                          height: `${Math.max(4, Math.round((0.18 + audioLevel * mult) * 16))}px`,
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <span className="font-semibold text-rose-700 dark:text-rose-200 whitespace-nowrap">
+                    Dictating · <span className="font-mono tabular-nums">{formatDictationTime(durationSec)}</span>
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <select
+                    aria-label="Dictation language"
+                    value={dictationLang}
+                    onChange={(e) => updateLanguage(e.target.value as DictationLangOption)}
+                    className="h-7 rounded-lg border border-rose-300/60 bg-white px-1.5 text-[11px] font-semibold text-[#0B1B3B] focus:outline-none dark:border-rose-400/30 dark:bg-[#0A1224] dark:text-slate-100"
+                  >
+                    {DICTATION_LANGUAGES.map((l) => (
+                      <option key={l.code} value={l.code}>
+                        {l.short}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => stopListening(true)}
+                    aria-label="Cancel dictation"
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#0B1B3B]/12 bg-white px-2 text-[11px] font-semibold text-[#4A5D80] hover:bg-slate-100 dark:border-white/15 dark:bg-white/10 dark:text-slate-200"
+                  >
+                    <X className="h-3 w-3" />
+                    <span className="hidden sm:inline">Discard</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stopListening(false)}
+                    aria-label="Finish dictation and transcribe every word"
+                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                  >
+                    <Check className="h-3 w-3" />
+                    Done
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span className="font-semibold">Refining every word verbatim…</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {selectedMode === 'image' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#0B1B3B]/8 bg-[#F4F8FE]/85 px-3 py-1.5 text-[11px] dark:border-white/10 dark:bg-white/[0.03] sm:px-4">
+            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <span className="shrink-0 font-semibold text-[#4A5D80] dark:text-slate-400 mr-1">
+                Style:
+              </span>
+              {COMPOSER_IMAGE_STYLES.map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setComposerImageStyle(st.id)}
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold transition-colors ${
+                    composerImageStyle === st.id
+                      ? 'bg-[#2563EB] text-white'
+                      : 'bg-white text-[#314466] hover:bg-[#EAF1FC] dark:bg-white/[0.07] dark:text-slate-300 dark:hover:bg-white/14'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <span className="text-[10.5px] font-semibold text-[#4A5D80] dark:text-slate-400">Ratio:</span>
+              {COMPOSER_ASPECT_RATIOS.map((ratio) => (
+                <button
+                  key={ratio}
+                  type="button"
+                  onClick={() => setComposerAspectRatio(ratio)}
+                  className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                    composerAspectRatio === ratio
+                      ? 'bg-[#0B1B3B] text-white dark:bg-sky-400 dark:text-[#050914]'
+                      : 'bg-white text-[#4A5D80] hover:bg-[#EAF1FC] dark:bg-white/[0.07] dark:text-slate-300'
+                  }`}
+                >
+                  {ratio}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -639,9 +1187,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
           ref={textareaRef}
           rows={1}
           value={input}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => {
+            setInput(e.target.value);
+            setMentionDismissed(false);
+          }}
           onKeyDown={handleKeyDown}
-          placeholder={isListening ? 'Listening...' : 'Message Aetheris...'}
+          placeholder={
+            isListening
+              ? 'Listening...'
+              : selectedMode === 'image'
+              ? 'Describe any photo, poster, or illustration (keyless HD)...'
+              : 'Message Aetheris or type @ to invoke a plugin (e.g. @github, @canva, @lovable)...'
+          }
           aria-label="Message input"
           className="min-h-[40px] w-full resize-none bg-transparent px-3.5 pt-2.5 pb-1 text-[14px] leading-snug text-[#0B1B3B] placeholder-[#6F84A6] focus:outline-none sm:min-h-[54px] sm:px-5 sm:pt-4 sm:pb-2 sm:text-[15px] sm:leading-relaxed dark:text-white dark:placeholder-slate-400"
         />
@@ -682,6 +1239,40 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <ImagePlus className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Images</span>
             </button>
+            {(onOpenPlugins || (pluginState && onUpdatePlugins)) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (pluginState && onUpdatePlugins) {
+                    setPluginsPopoverOpen((v) => !v);
+                  } else if (onOpenPlugins) {
+                    onOpenPlugins();
+                  }
+                }}
+                aria-expanded={pluginState && onUpdatePlugins ? pluginsPopoverOpen : undefined}
+                title="Connected app plugins"
+                aria-label={`Open plugins (${activePluginsCount} active)`}
+                className={`inline-flex h-7 items-center gap-1 rounded-full border px-2 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 sm:h-8 sm:gap-1.5 sm:px-2.5 sm:text-xs ${
+                  pluginsPopoverOpen
+                    ? 'border-emerald-500 bg-emerald-600 text-white shadow-[0_4px_14px_rgba(16,185,129,0.35)]'
+                    : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/18 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-200 dark:hover:bg-emerald-500/25'
+                }`}
+              >
+                <Plug className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">Plugins</span>
+                {activePluginsCount > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                      pluginsPopoverOpen
+                        ? 'bg-white/25 text-white'
+                        : 'bg-emerald-600/20 text-emerald-900 dark:bg-emerald-400/25 dark:text-emerald-100'
+                    }`}
+                  >
+                    {activePluginsCount}
+                  </span>
+                )}
+              </button>
+            )}
             <div className="mx-0.5 h-3.5 w-px bg-[#0B1B3B]/10 dark:bg-white/10 shrink-0 sm:h-4" aria-hidden="true" />
             {MODE_OPTIONS.filter((m) => m.id !== 'chat').map((mode) => {
               const active = selectedMode === mode.id;
@@ -707,14 +1298,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <button
               type="button"
               onClick={toggleVoiceInput}
-              disabled={isStreaming}
-              aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
+              disabled={isStreaming || isRefining}
+              aria-label={isListening ? 'Stop dictation' : isRefining ? 'Refining transcript' : 'Start voice dictation'}
               aria-pressed={isListening}
               title={
                 speechSupported
                   ? isListening
-                    ? 'Stop voice input'
-                    : 'Voice input (speech-to-text)'
+                    ? 'Stop dictation and transcribe every word'
+                    : isRefining
+                    ? 'Refining every spoken word…'
+                    : 'HD Dictate — captures every word you say'
                   : 'Voice input unavailable in this browser'
               }
               className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition-all shrink-0 disabled:opacity-40 sm:h-9 sm:w-9 ${
@@ -723,7 +1316,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   : 'border-[#0B1B3B]/10 bg-[#F2F6FC] text-[#314466] hover:bg-[#E4EEFB] hover:text-[#1D4ED8] dark:border-white/12 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:bg-white/[0.14] dark:hover:text-white'
               }`}
             >
-              {isListening ? <MicOff className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> : <Mic className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
+              {isRefining ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin sm:h-4 sm:w-4" />
+              ) : isListening ? (
+                <MicOff className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              ) : (
+                <Mic className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              )}
             </button>
             {isStreaming ? (
               <button
@@ -747,7 +1346,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
             )}
           </div>
         </div>
-      </form>
+        </form>
+      </div>
       <p className="mt-1 flex items-center justify-center gap-1 px-1 text-center text-[9.5px] leading-snug text-[#647899] sm:mt-2 sm:gap-1.5 sm:px-2 sm:text-[11px] dark:text-slate-400">
         <AetherisLogo size={14} showText={false} className="shrink-0" />
         <span className="hidden sm:inline">Aetheris AI can make mistakes. Verify important details. · </span>
@@ -1119,22 +1719,78 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           )}
                           <p className="whitespace-pre-wrap break-words">{msg.content}</p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingIndex(idx);
-                            setEditDraft(msg.content);
-                          }}
-                          aria-label="Edit message"
-                          className="mt-1 inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[#7B8EAD] opacity-0 transition-opacity hover:text-[#0B1B3B] group-hover:opacity-100 dark:hover:text-white"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Edit
-                        </button>
+                        <div className="mt-1 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                          {speechSynthSupported && msg.content && (
+                            <button
+                              type="button"
+                              onClick={() => toggleSpeakMessage(msg)}
+                              aria-label={speakingId === msg.id ? 'Stop reading question' : 'Read question aloud'}
+                              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] transition-colors ${
+                                speakingId === msg.id
+                                  ? 'bg-emerald-500/15 font-semibold text-emerald-700 dark:text-emerald-300'
+                                  : 'text-[#7B8EAD] hover:text-[#0B1B3B] dark:hover:text-white'
+                              }`}
+                            >
+                              {speakingId === msg.id ? (
+                                <VolumeX className="h-3 w-3" />
+                              ) : (
+                                <Volume2 className="h-3 w-3" />
+                              )}
+                              {speakingId === msg.id ? 'Stop' : 'Listen'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingIndex(idx);
+                              setEditDraft(msg.content);
+                            }}
+                            aria-label="Edit message"
+                            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[#7B8EAD] hover:text-[#0B1B3B] dark:hover:text-white"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Edit
+                          </button>
+                        </div>
                       </div>
                     )
                   ) : (
                     <div className="rounded-[16px] rounded-tl-md border border-[#0B1B3B]/8 bg-white/88 px-3 py-2.5 shadow-[0_6px_24px_rgba(11,27,59,0.05)] backdrop-blur-md sm:rounded-[20px] sm:px-4.5 sm:py-3.5 dark:border-white/[0.08] dark:bg-white/[0.045] dark:shadow-none">
+                      {msg.pluginsUsed && msg.pluginsUsed.length > 0 && (
+                        <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
+                          {msg.pluginsUsed.map((p, pIdx) => {
+                            const safeUrl = safeExternalUrl(p.sourceUrl);
+                            const siteHint =
+                              STUDIO_MENTION_APPS.find((s) => s.id === p.id)?.website ||
+                              ALL_MARKETPLACE_PLUGINS.find((m) => m.builtInId === p.id)?.website ||
+                              safeUrl ||
+                              undefined;
+                            return safeUrl ? (
+                              <a
+                                key={`${p.id}-${pIdx}`}
+                                href={safeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={p.summary || `Open ${p.name}`}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 transition-colors hover:bg-emerald-500/18 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-200"
+                              >
+                                <PluginLogo name={p.name} website={siteHint} size="xs" />
+                                <span>{p.name}</span>
+                                <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-75" />
+                              </a>
+                            ) : (
+                              <span
+                                key={`${p.id}-${pIdx}`}
+                                title={p.summary || p.name}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-200"
+                              >
+                                <PluginLogo name={p.name} website={siteHint} size="xs" />
+                                <span>{p.name}</span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
                       {thinkingText && (
                         <div className="mb-3 rounded-xl border border-[#0B1B3B]/8 bg-[#F4F8FD] dark:border-slate-800 dark:bg-[#101C31]">
                           <button
@@ -1218,7 +1874,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       ) : null}
 
                       {msg.imageDesign && (
-                        <ImageDesignCard design={msg.imageDesign} onNotify={onNotify} />
+                        <ImageDesignCard
+                          design={msg.imageDesign}
+                          onNotify={onNotify}
+                          onRegenerate={
+                            onRegenerateImage
+                              ? (opts) => onRegenerateImage(msg.id, opts)
+                              : undefined
+                          }
+                        />
                       )}
 
                       {/* Grounded Citations (Web Search & Google Maps) */}
@@ -1277,6 +1941,42 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                 </>
                               )}
                             </button>
+                            {speechSynthSupported && (
+                              <div className="inline-flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSpeakMessage(msg)}
+                                  aria-label={speakingId === msg.id ? 'Stop reading response' : 'Read response aloud'}
+                                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 transition-colors ${
+                                    speakingId === msg.id
+                                      ? 'bg-emerald-500/15 font-semibold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                      : 'hover:bg-[#EDF3FB] hover:text-[#0B1B3B] dark:hover:bg-slate-800 dark:hover:text-white'
+                                  }`}
+                                >
+                                  {speakingId === msg.id ? (
+                                    <>
+                                      <VolumeX className="h-3.5 w-3.5" />
+                                      Stop
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Volume2 className="h-3.5 w-3.5" />
+                                      Listen
+                                    </>
+                                  )}
+                                </button>
+                                {speakingId === msg.id && (
+                                  <button
+                                    type="button"
+                                    onClick={() => cycleSpeechRate(msg)}
+                                    aria-label="Change reading speed"
+                                    className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                                  >
+                                    {speechRate}x
+                                  </button>
+                                )}
+                              </div>
+                            )}
                             {isLastAssistant && !isStreaming && (
                               <>
                                 <button

@@ -317,6 +317,7 @@ export async function listModelConfigs() {
           tier: def.tier,
           requiredPlan: def.requiredPlan,
           enabled: def.enabled,
+          dailyLimit: Math.max(existing.dailyLimit ?? 0, def.dailyLimit),
           supportsThinking: existing.supportsThinking || def.supportsThinking,
           supportsMaps: existing.supportsMaps || def.supportsMaps,
         };
@@ -1003,7 +1004,7 @@ export async function createPaymentOrderRecord(params: {
   userId: number;
   plan: 'plus' | 'pro';
   paymentMethod: string;
-  gateway: 'razorpay' | 'upi_manual' | 'sandbox';
+  gateway: 'juspay' | 'razorpay' | 'upi_manual' | 'sandbox';
   gatewayOrderId?: string | null;
   verificationHash: string;
   metadata?: Record<string, unknown>;
